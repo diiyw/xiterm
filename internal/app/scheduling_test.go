@@ -164,6 +164,100 @@ func TestPendingOutputPreventsIdle(t *testing.T) {
 	}
 }
 
+func TestReturningToLiveScreenWakesBeforeNextPaint(t *testing.T) {
+	term := vt.NewEmulator(80, 24)
+	defer term.Close()
+	pane := &workspace.Pane{Session: &terminal.Session{Term: term}, Scroll: 1}
+	a := &App{win: &window.Context{}, tabs: []*workspace.Tab{{Root: workspace.Leaf(pane), Active: pane}}}
+	now := time.Now().Add(time.Minute)
+	a.advanceTimers(now)
+	pane.Scroll = 0
+	a.dirty = true
+	a.paintAt = now.Add(time.Second / 60)
+	a.scheduleMemoryTrim(now)
+	if _, idle := a.idleDeadline(); idle {
+		t.Fatal("return to live screen slept before restarting the cursor timer")
+	}
+	a.advanceTimers(now)
+	if deadline, idle := a.idleDeadline(); !idle || deadline != a.paintAt {
+		t.Fatal("return to live screen lost its pending paint deadline")
+	}
+}
+
+func TestHiddenSessionRepaintsOnlyForVisibleChanges(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires /bin/sh")
+	}
+	term := vt.NewEmulator(80, 24)
+	defer term.Close()
+	visible := &workspace.Pane{Session: &terminal.Session{Term: term, Title: "visible"}}
+	a := &App{win: &window.Context{}, cfg: config.Default()}
+	hidden, err := a.newPane(config.Profile{Name: "hidden", Shell: "/bin/sh", Args: []string{"-c",
+		"printf ready; read first; printf '\\033]2;renamed\\007'; read second; printf '\\r\\nvisible output'; read last"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hidden.Session.Close()
+	for _, p := range []*workspace.Pane{visible, hidden} {
+		a.tabs = append(a.tabs, &workspace.Tab{Root: workspace.Leaf(p), Active: p})
+	}
+	pollUntil := func(ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for !ready() && time.Now().Before(deadline) {
+			a.poll()
+			time.Sleep(time.Millisecond)
+		}
+		if !ready() {
+			t.Fatal("timed out waiting for shell output")
+		}
+	}
+	pollUntil(func() bool { return hidden.Session.Line(0) == "ready" })
+	if a.dirty || a.win.FrameRequested() {
+		t.Fatal("ordinary hidden output repainted the foreground")
+	}
+	hidden.Session.SendText("\r")
+	pollUntil(func() bool { return hidden.Session.Title == "renamed" })
+	if !a.dirty {
+		t.Fatal("hidden tab title did not repaint")
+	}
+	a.switchTab(1)
+	a.dirty = false
+	hidden.Session.SendText("\r")
+	pollUntil(func() bool { return strings.Contains(hidden.Session.Term.String(), "visible output") })
+	if !a.dirty {
+		t.Fatal("visible output did not repaint after switching tabs")
+	}
+}
+
+func TestNativeMouseBatchesPreserveWindowRefresh(t *testing.T) {
+	a := &App{win: &window.Context{}}
+	now := time.Now()
+	a.win.RequestFrame()
+	a.nativeMouseMove = true
+	a.advanceTimers(now)
+	first, idle := a.idleDeadline()
+	if a.dirty || !idle || !first.After(now) || first.After(now.Add(100*time.Millisecond)) {
+		t.Fatal("pointer batch did not schedule a bounded surface refresh")
+	}
+	a.win.RequestFrame()
+	a.nativeMouseMove = true
+	a.advanceTimers(now.Add(time.Millisecond))
+	if next, _ := a.idleDeadline(); a.dirty || next != first {
+		t.Fatal("repeated mouse motion postponed or forced a frame")
+	}
+	a.advanceTimers(first)
+	if !a.frameReady(first) || !a.pointerRefreshAt.IsZero() {
+		t.Fatal("coalesced window refresh was lost")
+	}
+	a.dirty = false
+	a.win.RequestFrame()
+	a.advanceTimers(first.Add(time.Millisecond))
+	if !a.dirty {
+		t.Fatal("standalone window refresh was deferred")
+	}
+}
+
 func TestPaintPacingSchedulesSleepWithoutBlockingEvents(t *testing.T) {
 	a := &App{win: &window.Context{}, dirty: true}
 	now := time.Now()

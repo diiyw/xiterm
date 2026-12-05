@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,28 @@ func TestMissingConfigUsesDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSaveThemePreservesOtherSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"font_size":18,"custom":"keep","theme":"dark"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveTheme(path, "solarized"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 3 || string(fields["font_size"]) != "18" || string(fields["custom"]) != `"keep"` || string(fields["theme"]) != `"solarized"` {
+		t.Fatalf("unexpected saved config: %s", b)
+	}
+}
+
 func TestConfigRoundTripAndValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
 	c := Default()

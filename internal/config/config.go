@@ -53,16 +53,16 @@ func ThemeNames() []string {
 func ThemeByName(name string) Theme {
 	switch name {
 	case "dark":
-		const darkBackground = 0x303030
+		const darkBackground = 0x192221
 		return Theme{
 			Name:               "dark",
 			Background:         darkBackground,
-			Chrome:             0x383838,
-			Surface:            0x424242,
-			Border:             0x545454,
+			Chrome:             0x202d2b,
+			Surface:            0x293735,
+			Border:             0x42524e,
 			Foreground:         0xd8dee9,
-			Muted:              0xa8b0be,
-			Accent:             0x98c379,
+			Muted:              0xaabbb6,
+			Accent:             0x83dfb6,
 			Selection:          0x344b65,
 			SearchHighlight:    0x66552e,
 			TerminalForeground: 0xd8dee9,
@@ -73,9 +73,9 @@ func ThemeByName(name string) Theme {
 			},
 		}
 	case "solarized":
-		return Theme{Name: "solarized", Background: 0xfdf6e3, Chrome: 0xeee8d5, Surface: 0xe6dfc9, Border: 0xccc4ad, Foreground: 0x586e75, Muted: 0x839496, Accent: 0x268bd2, Selection: 0xc9e4e8, SearchHighlight: 0xf1d879, TerminalForeground: 0x586e75, TerminalBackground: 0xfdf6e3, TerminalPalette: [16]uint32{0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5, 0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3}}
+		return Theme{Name: "solarized", Background: 0xfdf6e3, Chrome: 0xeee8d5, Surface: 0xfffaeb, Border: 0xd4cbb2, Foreground: 0x405960, Muted: 0x5e7273, Accent: 0x176d98, Selection: 0xc9e4e8, SearchHighlight: 0xf1d879, TerminalForeground: 0x586e75, TerminalBackground: 0xfdf6e3, TerminalPalette: [16]uint32{0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5, 0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3}}
 	default:
-		return Theme{Name: DefaultTheme, Background: 0xf5f1e8, Chrome: 0xebe5d8, Surface: 0xe2dacb, Border: 0xc8bda9, Foreground: 0x2d3035, Muted: 0x72706a, Accent: 0x2f7d68, Selection: 0xc7ded7, SearchHighlight: 0xf0d99a, TerminalForeground: 0x2d3035, TerminalBackground: 0xf5f1e8, TerminalPalette: [16]uint32{0x5b5f66, 0xb54747, 0x287d5f, 0xa16d16, 0x356fa8, 0x8751a1, 0x247f85, 0x454a52, 0x8c9096, 0xd05b5b, 0x4eaa83, 0xc18b2d, 0x578ac4, 0xa875bb, 0x4b9da2, 0x2d3035}}
+		return Theme{Name: DefaultTheme, Background: 0xfcfcf9, Chrome: 0xf1f4ef, Surface: 0xffffff, Border: 0xd3ddd5, Foreground: 0x23332e, Muted: 0x5d6e66, Accent: 0x156749, Selection: 0xc5e4d4, SearchHighlight: 0xf4d88c, TerminalForeground: 0x23332e, TerminalBackground: 0xfcfcf9, TerminalPalette: [16]uint32{0x5b5f66, 0xb54747, 0x287d5f, 0xa16d16, 0x356fa8, 0x8751a1, 0x247f85, 0x454a52, 0x8c9096, 0xd05b5b, 0x4eaa83, 0xc18b2d, 0x578ac4, 0xa875bb, 0x4b9da2, 0x2d3035}}
 	}
 }
 
@@ -175,7 +175,32 @@ func Save(path string, c Config) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	return writeJSON(path, c)
+}
+
+// SaveTheme updates just the theme in the current on-disk configuration.
+func SaveTheme(path, name string) error {
+	if !contains(ThemeNames(), name) {
+		return fmt.Errorf("unknown theme %q", name)
+	}
+	var fields map[string]json.RawMessage
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return fmt.Errorf("parse %s: %w", path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if fields == nil {
+		fields = make(map[string]json.RawMessage)
+	}
+	fields["theme"], _ = json.Marshal(name) // A string always encodes as JSON.
+	return writeJSON(path, fields)
+}
+
+func writeJSON(path string, value any) error {
+	b, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}

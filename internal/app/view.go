@@ -7,6 +7,7 @@ import (
 	"time"
 
 	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/vt"
 	"github.com/diiyw/xiterm/internal/terminal"
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/graphics"
@@ -25,9 +26,29 @@ func (a *App) draw() {
 	p := &a.paint
 	p.canvas.ClearColor(background)
 	a.buttons = a.buttons[:0]
-	p.rect(workspace.Rect{W: a.width, H: tabsH}, chrome)
-	p.canvas.BindTexture(a.logo)
-	p.canvas.DrawAffine([6]float32{24, 0, 12, 0, 24, 9}, [6]float32{1, 0, 0, 0, 1, 0}, 1)
+	a.hoverRects = a.hoverRects[:0]
+	a.drawTitleBar()
+	if a.search {
+		a.drawSearch()
+	}
+	if t := a.tab(); t != nil {
+		t.Root.Visit(func(pane *workspace.Pane) { a.drawPane(pane, pane == t.Active) })
+		a.drawDividers(t.Root)
+	}
+	if a.overlay != "" {
+		a.drawOverlay()
+	}
+	a.drawNotice()
+	a.drawWindowButtons()
+	if a.menu {
+		a.drawContextMenu()
+	}
+}
+
+func (a *App) drawTitleBar() {
+	p := &a.paint
+	p.rect(workspace.Rect{W: a.width, H: tabsH}, a.theme.chrome)
+	p.rect(workspace.Rect{Y: tabsH - 1, W: a.width, H: 1}, a.theme.border)
 	for i, t := range a.tabs {
 		if i != a.active {
 			t.Root.Visit(func(pane *workspace.Pane) { pane.Session.SetViewport(0, 0) })
@@ -45,75 +66,109 @@ func (a *App) draw() {
 			}
 		}
 	}
-	a.addIconButton("plus", workspace.Rect{X: tabStart + float32(len(a.tabs))*a.tabWidth() + 4, Y: 5, W: 32, H: 32}, actionNewTab, 0)
-	if a.search {
-		a.drawSearch()
+	right := titleBarRight(a.width)
+	newTabX := a.tabRect(len(a.tabs)).X + 4
+	if newTabX+30 <= right {
+		a.barButton("plus", workspace.Rect{X: newTabX, Y: 6, W: 30, H: 30}, actionNewTab, 0)
 	}
-	if t := a.tab(); t != nil {
-		t.Root.Visit(func(pane *workspace.Pane) { a.drawPane(pane, pane == t.Active) })
-	}
-	if t := a.tab(); t != nil {
-		a.drawDividers(t.Root)
-	}
-	a.drawNotice()
-	if a.overlay != "" {
-		a.drawOverlay()
-	}
-	if a.menu {
-		a.drawContextMenu()
+	if width := a.toolbarWidth(); width > 0 {
+		x := right - width
+		a.barButton("columns", workspace.Rect{X: x, Y: 6, W: 30, H: 30}, actionSplitColumns, 0)
+		a.barButton("rows", workspace.Rect{X: x + 32, Y: 6, W: 30, H: 30}, actionSplitRows, 0)
+		p.rect(workspace.Rect{X: x + 69, Y: 13, W: 1, H: 16}, a.theme.border)
+		a.barButton("search", workspace.Rect{X: x + 77, Y: 6, W: 30, H: 30}, actionSearch, 0)
+		a.barButton("settings", workspace.Rect{X: x + 109, Y: 6, W: 30, H: 30}, actionSettings, 0)
 	}
 }
 func (a *App) drawTab(index int, r workspace.Rect) {
+	if r.W <= 0 {
+		return
+	}
 	p := &a.paint
 	t := a.tabs[index]
+	hot := a.buttonHover(r, actionSwitchTab, index)
+	face := workspace.Rect{X: r.X + 2, Y: 5, W: r.W - 4, H: 32}
 	if index == a.active {
-		p.rect(r, background)
-		p.rect(workspace.Rect{X: r.X + 10, Y: r.H - 2, W: r.W - 20, H: 2}, accent)
+		if face.W > 0 {
+			p.rounded(face, 6, a.theme.surface, a.theme.border, 1)
+		}
+		if r.W >= 24 {
+			p.rounded(workspace.Rect{X: r.X + 9, Y: 15, W: 3, H: 12}, 1.5, a.theme.accent, a.theme.accent, 0)
+		}
+	} else if hot && face.W > 0 {
+		p.rounded(face, 6, a.theme.border, a.theme.border, 0)
 	}
-	title := t.Active.Session.Title
 	var number [32]byte
-	var suffix string
-	if count := t.Root.PaneCount(); count > 1 {
-		buf := append(number[:0], " · "...)
-		suffix = string(strconv.AppendInt(buf, int64(count), 10))
+	showClose := index == a.active || hot
+	width := r.W - 29
+	if showClose {
+		width -= 22
 	}
-	p.canvas.PushClipRect(r.X, r.Y, r.W-32, r.H)
-	p.fittedLabel(max(0, r.W-48), r.X+14, 12, foreground, title, suffix)
-	p.canvas.PopClipRect()
-	a.buttons = append(a.buttons, button{rect: r, action: actionSwitchTab, value: index})
-	a.addIconButton("close", workspace.Rect{X: r.X + r.W - 32, Y: 5, W: 28, H: 32}, actionCloseTab, index)
+	if count := t.Root.PaneCount(); count > 1 && width > 68 {
+		label := string(strconv.AppendInt(number[:0], int64(count), 10))
+		w := p.labelWidth(label) + 14
+		x := r.X + 19 + width - w
+		p.rounded(workspace.Rect{X: x, Y: 11, W: w, H: 20}, 5, a.theme.chrome, a.theme.border, 0)
+		p.label(label, x+7, 12, a.theme.foreground, false)
+		width -= w + 5
+	}
+	if r.W < 76 {
+		showClose = hot && r.W >= 40
+		if !showClose {
+			label := string(strconv.AppendInt(number[:0], int64(index+1), 10))
+			if width := p.labelWidth(label); width+4 <= r.W {
+				p.label(label, r.X+(r.W-width)/2, 12, a.theme.foreground, false)
+			}
+		}
+	} else {
+		p.fittedLabel(width, r.X+19, 12, a.theme.foreground, t.Active.Session.Title)
+	}
+	if showClose {
+		a.barButton("close", workspace.Rect{X: r.X + r.W - 31, Y: 8, W: 25, H: 26}, actionCloseTab, index)
+	}
 }
+
 func (a *App) drawSearch() {
 	y := tabsH
 	p := &a.paint
-	p.rect(workspace.Rect{Y: y, W: a.width, H: searchH}, surface)
-	p.label("Find", 15, y+10, muted, false)
-	query := a.query
-	preedit := a.textInput.composition.Text
-	if query == "" && preedit == "" {
-		query = "Type to search terminal history…"
-	}
+	p.rect(workspace.Rect{Y: y, W: a.width, H: searchH}, chrome)
+	p.rect(workspace.Rect{Y: y + searchH - 1, W: a.width, H: 1}, border)
+	field := workspace.Rect{X: 8, Y: y + 4, W: a.width - 122, H: 29}
+	p.rounded(field, 6, surface, border, 1)
+	a.drawIcon("search", workspace.Rect{X: 16, Y: y + 11, W: 15, H: 15}, accent)
+	p.label("Find", 36, y+10, muted, true)
 	queryX, preeditX, right := a.searchTextLayout()
+	preedit := a.textInput.composition.Text
 	if right > searchTextX {
-		p.canvas.PushClipRect(searchTextX, y, right-searchTextX, searchH)
-		p.label(query, queryX, y+10, foreground, false)
+		p.canvas.PushClipRect(searchTextX, y, right-searchTextX+2, searchH)
+		if a.query == "" && preedit == "" {
+			p.label("Search terminal history…", searchTextX+3, y+10, muted, false)
+		} else {
+			p.label(a.query, queryX, y+10, foreground, false)
+		}
 		if preedit != "" {
-			p.preedit(preedit, preeditX, y+10, right, foreground, surface)
+			p.preedit(p.labelCache(), preedit, preeditX, y+10, right, uiSize, 20, foreground, surface)
+		} else {
+			p.rect(workspace.Rect{X: preeditX, Y: y + 10, W: 1, H: 17}, accent)
 		}
 		p.canvas.PopClipRect()
 	}
-	count := "No matches"
+	var count string
 	var number [64]byte
 	if a.searchIndex.Count() > 0 {
 		buf := strconv.AppendInt(number[:0], int64(a.matchIndex+1), 10)
 		buf = append(buf, " / "...)
 		count = string(strconv.AppendInt(buf, int64(a.searchIndex.Count()), 10))
+	} else if a.query != "" {
+		count = "No matches"
 	}
-	p.label(count, a.width-250, y+10, muted, false)
-	a.addIconButton("up", workspace.Rect{X: a.width - 150, Y: y + 3, W: 55, H: 32}, actionNextMatch, -1)
-	a.addIconButton("down", workspace.Rect{X: a.width - 94, Y: y + 3, W: 55, H: 32}, actionNextMatch, 1)
-	a.addIconButton("close", workspace.Rect{X: a.width - 38, Y: y + 3, W: 32, H: 32}, actionSearch, 0)
+	p.label(count, field.X+field.W-10-p.labelWidth(count), y+10, muted, false)
+	a.addIconButton("up", workspace.Rect{X: a.width - 108, Y: y + 4, W: 30, H: 29}, actionNextMatch, -1)
+	a.addIconButton("down", workspace.Rect{X: a.width - 75, Y: y + 4, W: 30, H: 29}, actionNextMatch, 1)
+	p.rect(workspace.Rect{X: a.width - 41, Y: y + 11, W: 1, H: 16}, border)
+	a.addIconButton("close", workspace.Rect{X: a.width - 36, Y: y + 4, W: 29, H: 29}, actionSearch, 0)
 }
+
 func selected(p *workspace.Pane, row, col int) bool {
 	if !p.Selected {
 		return false
@@ -125,11 +180,11 @@ func selected(p *workspace.Pane, row, col int) bool {
 	return (row > start.Row || row == start.Row && col >= start.Col) && (row < end.Row || row == end.Row && col <= end.Col)
 }
 
-func cellBackground(s *terminal.Session, col, row int, defaultBG, defaultFG graphics.ColorRGBA) graphics.ColorRGBA {
+// Wide characters have unstyled continuation cells. Return the glyph and
+// its starting column so background and cursor fills cover the same cells.
+func owningCell(s *terminal.Session, col, row int) (*uv.Cell, int) {
 	c := s.Cell(col, row)
 	if c != nil && c.Width == 0 {
-		// Wide characters have unstyled continuation cells. Resolve the owning
-		// cell before applying per-column selection and search highlights.
 		for left := col - 1; left >= 0; left-- {
 			previous := s.Cell(left, row)
 			if previous == nil {
@@ -137,12 +192,17 @@ func cellBackground(s *terminal.Session, col, row int, defaultBG, defaultFG grap
 			}
 			if previous.Width > 0 {
 				if previous.Width > col-left {
-					c = previous
+					return previous, left
 				}
 				break
 			}
 		}
 	}
+	return c, col
+}
+
+func cellBackground(s *terminal.Session, col, row int, defaultBG, defaultFG graphics.ColorRGBA) graphics.ColorRGBA {
+	c, _ := owningCell(s, col, row)
 	if c == nil {
 		return defaultBG
 	}
@@ -167,18 +227,23 @@ func (a *App) drawPane(pane *workspace.Pane, active bool) {
 	headerH := a.paneHeaderHeight(pane)
 	var number [64]byte
 	if headerH > 0 {
-		head := chrome
+		ink := muted
+		p.rect(workspace.Rect{X: r.X, Y: r.Y, W: r.W, H: headerH}, chrome)
+		p.rect(workspace.Rect{X: r.X, Y: r.Y + headerH - 1, W: r.W, H: 1}, border)
 		if active {
-			head = surface
+			p.rect(workspace.Rect{X: r.X, Y: r.Y, W: 3, H: headerH - 1}, accent)
+			ink = accent
 		}
-		p.rect(workspace.Rect{X: r.X, Y: r.Y, W: r.W, H: headerH}, head)
-		p.fittedLabel(max(0, r.W-120), r.X+12, r.Y+4, muted, filepath.Base(s.Profile.Shell), "  ·  ", s.Profile.Name)
+		width := r.W - 24
 		if r.W > 230 {
 			buf := strconv.AppendInt(number[:0], int64(s.Term.Width()), 10)
 			buf = append(buf, " × "...)
-			buf = strconv.AppendInt(buf, int64(s.Term.Height()), 10)
-			p.label(string(buf), r.X+r.W-100, r.Y+4, muted, false)
+			dimensions := string(strconv.AppendInt(buf, int64(s.Term.Height()), 10))
+			w := p.labelWidth(dimensions)
+			p.label(dimensions, r.X+r.W-12-w, r.Y+3, muted, false)
+			width -= w + 14
 		}
+		p.fittedLabel(width, r.X+12, r.Y+3, ink, s.Profile.Name, "  /  ", filepath.Base(s.Profile.Shell))
 	}
 	start := s.HistoryLen() - pane.Scroll
 	cols, rows := s.Term.Width(), s.Term.Height()
@@ -246,95 +311,63 @@ func (a *App) drawPane(pane *workspace.Pane, active bool) {
 		value := a.textInput.composition.Text
 		caret := a.textInput.config.Caret
 		right := min(x0+float32(cols)*p.cellW, r.X+r.W-12)
-		x := min(caret.X, max(x0, right-p.labelWidth(value)))
-		p.preedit(value, x, caret.Y, right, defaultFG, defaultBG)
-	} else if active && a.cursorCanBlink() && !a.blink {
-		cursor := s.Term.CursorPosition()
-		p.rect(workspace.Rect{X: x0 + float32(cursor.X)*p.cellW, Y: y0 + float32(cursor.Y)*p.lineH + 2, W: 2, H: p.lineH - 4}, accent)
+		x := min(caret.X, max(x0, right-textWidth(p.regular, value)))
+		p.preedit(p.regular, value, x, caret.Y, right, p.size, p.lineH, defaultFG, defaultBG)
+	} else if active && a.cursorVisible() && !a.blink {
+		p.drawCursor(s, start, x0, y0, defaultBG)
 	}
 	if pane.Scroll > 0 {
 		buf := strconv.AppendInt(number[:0], int64(pane.Scroll), 10)
 		label := string(append(buf, " lines · type to return"...))
 		w := p.labelWidth(label) + 20
-		p.rect(workspace.Rect{X: r.X + r.W - w - 10, Y: r.Y + r.H - 30, W: w, H: 25}, surface)
+		p.rounded(workspace.Rect{X: r.X + r.W - w - 10, Y: r.Y + r.H - 30, W: w, H: 25}, 6, surface, border, 1)
 		p.label(label, r.X+r.W-w, r.Y+r.H-25, accent, false)
 	}
+}
+
+func (p *painter) drawCursor(s *terminal.Session, start int, x0, y0 float32, defaultBG graphics.ColorRGBA) {
+	pos := s.Term.CursorPosition()
+	style, _ := s.Term.CursorStyle()
+	x, y := x0+float32(pos.X)*p.cellW, y0+float32(pos.Y)*p.lineH
+	if style == vt.CursorBar {
+		p.rect(workspace.Rect{X: x, Y: y + 2, W: 2, H: p.lineH - 4}, accent)
+		return
+	}
+	cell, col := owningCell(s, pos.X, start+pos.Y)
+	width := 1
+	if cell != nil {
+		width = max(1, cell.Width)
+	}
+	r := workspace.Rect{X: x0 + float32(col)*p.cellW, Y: y, W: float32(width) * p.cellW, H: p.lineH}
+	if style == vt.CursorUnderline {
+		r.Y += r.H - 2
+		r.H = 2
+		p.rect(r, accent)
+		return
+	}
+	p.rect(r, accent)
+	// Keep the character under a block cursor legible, including reverse video.
+	p.cell(cell, r.X, y, defaultBG, defaultBG)
 }
 
 func (a *App) drawNotice() {
 	if !time.Now().Before(a.noticeUntil) {
 		return
 	}
-	w := min(a.width-24, float32(len([]rune(a.notice)))*a.paint.cellW+24)
-	r := workspace.Rect{X: 12, Y: a.height - 40, W: w, H: 28}
-	a.paint.rect(r, surface)
-	a.paint.canvas.PushClipRect(r.X, r.Y, r.W, r.H)
-	a.paint.label(a.notice, r.X+12, r.Y+5, foreground, false)
-	a.paint.canvas.PopClipRect()
-}
-func (a *App) drawOverlay() {
-	// Overlays replace hit targets so clicks cannot reach a terminal beneath them.
-	a.buttons = a.buttons[:0]
 	p := &a.paint
-	w := min(float32(660), a.width-40)
-	h := min(float32(510), a.height-80)
-	r := workspace.Rect{X: (a.width - w) / 2, Y: (a.height - h) / 2, W: w, H: h}
-	p.rect(workspace.Rect{W: a.width, H: a.height}, withAlpha(background, .8))
-	p.rect(r, surface)
-	p.canvas.PushClipRect(r.X, r.Y, r.W, r.H)
-	defer p.canvas.PopClipRect()
-	title := "Keyboard shortcuts"
-	if a.overlay == "profiles" {
-		title = "Session profiles"
-	}
-	if a.overlay == "settings" {
-		title = "Preferences"
-	}
-	p.label(title, r.X+24, r.Y+22, foreground, true)
-	a.addIconButton("close", workspace.Rect{X: r.X + r.W - 46, Y: r.Y + 14, W: 32, H: 32}, actionCloseOverlay, 0)
-	y := r.Y + 65
-	switch a.overlay {
-	case "profiles":
-		p.label("Open a new tab with a profile", r.X+24, y, muted, false)
-		y += 38
-		for index, profile := range a.cfg.Profiles {
-			r := workspace.Rect{X: r.X + 20, Y: y, W: w - 40, H: 40}
-			a.buttons = append(a.buttons, button{rect: r, action: actionOpenProfile, value: index})
-			p.rect(r, surface)
-			p.fittedLabel(w-70, r.X+10, r.Y+(r.H-p.size)/2-1, foreground, profile.Name, "  ·  ", filepath.Base(profile.Shell))
-			y += 46
-		}
-		p.label("Edit profiles in config.json; restart to reload.", r.X+24, r.Y+r.H-40, muted, false)
-	case "settings":
-		var number [64]byte
-		buf := append(number[:0], "Font size    "...)
-		buf = strconv.AppendInt(buf, int64(a.cfg.FontSize), 10)
-		p.label(string(append(buf, " px"...)), r.X+24, y, foreground, false)
-		a.addIconButton("minus", workspace.Rect{X: r.X + w - 120, Y: y - 5, W: 38, H: 32}, actionFontDelta, -1)
-		a.addIconButton("plus", workspace.Rect{X: r.X + w - 70, Y: y - 5, W: 38, H: 32}, actionFontDelta, 1)
-		y += 48
-		buf = append(number[:0], "Scrollback   "...)
-		buf = strconv.AppendInt(buf, int64(a.cfg.Scrollback), 10)
-		p.label(string(append(buf, " lines"...)), r.X+24, y, foreground, false)
-		y += 40
-		p.fittedLabel(w-48, r.X+24, y, foreground, "Font         ", fontName(a.cfg.FontPath))
-		y += 50
-		p.label("Configuration file", r.X+24, y, muted, false)
-		y += 28
-		p.fittedLabel(w-48, r.X+24, y, foreground, a.configPath)
-		y += 45
-		p.label("Profiles, shell, directory and font are configurable.", r.X+24, y, muted, false)
-		y += 27
-		p.label("Restart after editing config.json.", r.X+24, y, muted, false)
-		a.addButton("Save preferences", workspace.Rect{X: r.X + 24, Y: r.Y + r.H - 63, W: 190, H: 38}, true, actionSaveConfig, 0)
-	default:
-		for _, row := range shortcutRows {
-			p.label(row[0], r.X+24, y, accent, false)
-			p.label(row[1], r.X+w*.51, y, foreground, false)
-			y += 29
+	w := min(a.width-24, p.labelWidth(a.notice)+24)
+	y := a.height - 44
+	if a.overlay != "" {
+		_, body, _ := a.dialogLayout()
+		if y < body.Y+body.H+dialogFooterH {
+			y = body.Y + body.H - 38
 		}
 	}
+	r := workspace.Rect{X: (a.width - w) / 2, Y: y, W: w, H: 32}
+	p.rounded(r, 8, noticeBG, noticeEdge, 1)
+	p.fittedLabel(w-24, r.X+12, r.Y+7, noticeText, a.notice)
 }
+
 func fontName(path string) string {
 	if path == "" {
 		return "JetBrains Mono Nerd Font"

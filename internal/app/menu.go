@@ -31,6 +31,10 @@ const (
 	actionFontDelta
 	actionSaveConfig
 	actionThemeCycle
+	actionSelectTheme
+	actionMinimizeWindow
+	actionMaximizeWindow
+	actionCloseWindow
 )
 
 var menuItems = [...]menuItem{
@@ -62,11 +66,11 @@ func (a *App) activateButton(action buttonAction, value int) {
 	case actionSearch:
 		a.toggleSearch()
 	case actionProfiles:
-		a.overlay = "profiles"
+		a.openOverlay("profiles")
 	case actionSettings:
-		a.overlay = "settings"
+		a.openOverlay("settings")
 	case actionHelp:
-		a.overlay = "help"
+		a.openOverlay("help")
 	case actionClosePane:
 		a.closePane()
 	case actionSwitchTab:
@@ -90,13 +94,32 @@ func (a *App) activateButton(action buttonAction, value int) {
 		names := config.ThemeNames()
 		for index, name := range names {
 			if name == a.cfg.Theme {
-				a.setTheme(names[(index+1)%len(names)])
-				a.notify("Theme changed to " + themeLabel(a.cfg.Theme))
+				a.chooseTheme(names[(index+1)%len(names)])
 				break
 			}
 		}
+	case actionSelectTheme:
+		names := config.ThemeNames()
+		if value >= 0 && value < len(names) && a.cfg.Theme != names[value] {
+			a.chooseTheme(names[value])
+		}
+	case actionMinimizeWindow:
+		a.win.Minimize()
+	case actionMaximizeWindow:
+		a.win.ToggleMaximize()
+	case actionCloseWindow:
+		a.win.RequestClose()
 	}
 	a.dirty = true
+}
+
+func (a *App) chooseTheme(name string) {
+	a.setTheme(name)
+	if err := config.SaveTheme(a.configPath, name); err != nil {
+		a.notify("Could not save theme: " + err.Error())
+	} else if a.overlay != "settings" {
+		a.notify("Theme changed to " + themeLabel(name))
+	}
 }
 
 func (a *App) menuRect() workspace.Rect {
@@ -132,21 +155,20 @@ func (a *App) drawContextMenu() {
 	// The menu owns hit testing until it is dismissed.
 	a.buttons = a.buttons[:0]
 	r := a.menuRect()
-	a.paint.rect(r, border)
-	a.paint.rect(workspace.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, chrome)
+	a.hoverRects = a.hoverRects[:0]
+	a.paint.panel(r)
 	rowH := a.menuRowHeight()
 	for i, item := range menuItems {
 		y := r.Y + 6 + float32(i)*rowH
 		if i == a.menuIndex {
-			a.paint.rect(workspace.Rect{X: r.X + 5, Y: y, W: r.W - 10, H: rowH}, surface)
+			a.paint.rounded(workspace.Rect{X: r.X + 5, Y: y + 1, W: r.W - 10, H: rowH - 2}, 5, chrome, border, 0)
 		}
 		a.drawIcon(item.icon, workspace.Rect{X: r.X + 14, Y: y + (rowH-16)/2, W: 16, H: 16}, muted)
-		labelY := y + (rowH-a.paint.size)/2 - 1
+		labelY := y + (rowH-uiSize)/2 - 2
 		a.paint.label(item.label, r.X+42, labelY, foreground, false)
 		if item.action == actionThemeCycle {
-			x := r.X + 42 + a.paint.labelWidth(item.label)
-			a.paint.label(": ", x, labelY, foreground, false)
-			a.paint.label(themeLabel(a.cfg.Theme), x+a.paint.labelWidth(": "), labelY, foreground, false)
+			label := themeLabel(a.cfg.Theme)
+			a.paint.label(label, r.X+r.W-14-a.paint.labelWidth(label), labelY, accent, false)
 		}
 	}
 }

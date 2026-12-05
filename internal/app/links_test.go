@@ -78,6 +78,26 @@ func TestBrowserDragDoesNotOpen(t *testing.T) {
 	}
 }
 
+func TestPointerRequestsFramesOnHoverTransitions(t *testing.T) {
+	a := browserTestApp(t)
+	a.addIconButton("close", workspace.Rect{X: 10, Y: 5, W: 25, H: 25}, actionCloseTab, 0)
+	for _, tc := range []struct {
+		x, y  float32
+		dirty bool
+	}{
+		{14, tabsH + 10, false}, {22, tabsH + 10, false},
+		{94, tabsH + 10, true}, {102, tabsH + 10, false},
+		{102, tabsH + 31, true}, {110, tabsH + 31, false},
+		{15, 15, true}, {16, 17, false}, {40, 17, true},
+	} {
+		a.dirty = false
+		a.mouseMove(tc.x, tc.y)
+		if a.dirty != tc.dirty {
+			t.Fatalf("pointer at (%v,%v): dirty = %v, want %v", tc.x, tc.y, a.dirty, tc.dirty)
+		}
+	}
+}
+
 func TestBrowserHitExcludesChromeAndOverlays(t *testing.T) {
 	a := browserTestApp(t)
 	for _, point := range [][2]float32{{94, tabsH + 1}, {1, tabsH + 10}, {654, tabsH + 10}, {94, 20}} {

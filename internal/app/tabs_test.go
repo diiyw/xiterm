@@ -22,8 +22,10 @@ func tabDragApp(t *testing.T, count int, width float32) *App {
 	for i := range a.tabs {
 		r := a.tabRect(i)
 		a.buttons = append(a.buttons, button{rect: r, action: actionSwitchTab, value: i})
-		r.X, r.W = r.X+r.W-32, 28
-		a.buttons = append(a.buttons, button{rect: r, action: actionCloseTab, value: i})
+		if r.W >= 76 && i == a.active {
+			closeButton := workspace.Rect{X: r.X + r.W - 31, Y: 8, W: 25, H: 26}
+			a.buttons = append(a.buttons, button{rect: closeButton, action: actionCloseTab, value: i})
+		}
 	}
 	return a
 }
@@ -73,7 +75,7 @@ func TestTabDragThresholdOffsetAndBounds(t *testing.T) {
 		t.Fatal("tab jumped away from the grabbed point")
 	}
 	a.mouseMove(-1000, 20)
-	if a.active != 0 || a.draggedTabRect().X != tabStart {
+	if a.active != 0 || a.draggedTabRect().X != tabStart() {
 		t.Fatal("left edge did not clamp to first slot")
 	}
 	a.mouseMove(10000, 20)
@@ -91,7 +93,7 @@ func TestTabDragThresholdOffsetAndBounds(t *testing.T) {
 func TestTabDragReleaseUsesFinalPosition(t *testing.T) {
 	a := tabDragApp(t, 3, 1000)
 	first := a.tabs[0]
-	a.mouseDown(tabStart+12, 20, input.MouseLeft)
+	a.mouseDown(tabStart()+12, 20, input.MouseLeft)
 	a.mouseUp(a.tabRect(2).X+12, 20, input.MouseLeft)
 	if a.tabs[2] != first || a.tabDrag.tab != nil {
 		t.Fatal("release did not apply the final pointer position")
@@ -102,7 +104,7 @@ func TestTabDragCancellation(t *testing.T) {
 	for _, cancel := range []string{"escape", "switch", "context menu"} {
 		t.Run(cancel, func(t *testing.T) {
 			a := tabDragApp(t, 3, 1000)
-			a.mouseDown(tabStart+12, 20, input.MouseLeft)
+			a.mouseDown(tabStart()+12, 20, input.MouseLeft)
 			a.mouseMove(a.tabRect(1).X+12, 20)
 			order := slices.Clone(a.tabs)
 			switch cancel {
@@ -127,7 +129,7 @@ func TestTabDragCancellation(t *testing.T) {
 func TestSingleTabDrag(t *testing.T) {
 	a := tabDragApp(t, 1, 1000)
 	first := a.tab()
-	a.mouseDown(tabStart+12, 20, input.MouseLeft)
+	a.mouseDown(tabStart()+12, 20, input.MouseLeft)
 	a.mouseMove(10000, 20)
 	a.mouseUp(-1000, 20, input.MouseLeft)
 	if a.tab() != first || a.active != 0 || a.tabDrag.tab != nil {

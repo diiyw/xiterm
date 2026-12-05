@@ -3,8 +3,6 @@ package app
 
 import (
 	"fmt"
-	"image"
-	"image/draw"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,8 +37,9 @@ type button struct {
 }
 
 type pollPane struct {
-	pane *workspace.Pane
-	tab  int
+	pane     *workspace.Pane
+	tab      int
+	revision uint64
 }
 
 type App struct {
@@ -50,7 +49,6 @@ type App struct {
 	browserOpen       func(string) error
 	browserErrors     chan error
 	textInput         textInputState
-	logo              *graphics.Texture
 	icons             map[string]*graphics.Texture
 	keyModifiers      func(input.KeyCode) (uv.KeyMod, bool)
 	nerdFont          *text.Font
@@ -71,6 +69,11 @@ type App struct {
 	theme             uiTheme
 	font, boldFont    *text.Font
 	buttons           []button
+	windowPress       button
+	titleBarClick     titleBarClick
+	titleBarPressed   bool
+	windowMoved       func() bool
+	hoverRects        []workspace.Rect
 	keys              map[input.KeyCode]bool
 	search            bool
 	query             string
@@ -83,6 +86,7 @@ type App struct {
 	searchRevision    uint64
 	searchSession     *terminal.Session
 	overlay           string
+	overlayScroll     float32
 	menu              bool
 	menuX, menuY      float32
 	menuIndex         int
@@ -94,6 +98,8 @@ type App struct {
 	blink             bool
 	blinkAt           time.Time
 	paintAt           time.Time
+	nativeMouseMove   bool
+	pointerRefreshAt  time.Time
 	pollOffset        int
 	pollPanes         []pollPane
 	smokeDeadline     time.Time
@@ -111,7 +117,7 @@ func Run(opts Options) error {
 	filedialog.Register()
 	a := &App{cfg: opts.Config, configPath: opts.ConfigPath, keys: map[input.KeyCode]bool{}, dirty: true, matchIndex: -1}
 	a.setTheme(a.cfg.Theme)
-	a.win = window.NewContext(a.cfg.Width, a.cfg.Height, "XiTerm", window.DefaultOptions())
+	a.win = window.NewContext(a.cfg.Width, a.cfg.Height, "XiTerm", windowOptions())
 	defer a.win.Destroy()
 	a.trimRenderBuffers = render.ActiveDevice().TrimIdleBuffers
 	a.historyBudget = terminal.NewHistoryBudget(64 << 20)
@@ -121,15 +127,6 @@ func Run(opts Options) error {
 	if err := a.win.SetIcon(assets.IconPNG); err != nil {
 		return fmt.Errorf("set application icon: %w", err)
 	}
-	decoder := iconpng.Decoder{}
-	icon, err := decoder.DecodeIcon(assets.IconPNG)
-	if err != nil {
-		return err
-	}
-	rgba := image.NewRGBA(icon.Bounds())
-	draw.Draw(rgba, rgba.Bounds(), icon, icon.Bounds().Min, draw.Src)
-	a.logo = graphics.CreateTextureByImageNoMipmap(rgba)
-	defer a.logo.Dispose()
 	// Adaptive uses native logical pixels, including when the window shrinks.
 	// Expand scales a fixed scene and would leave the PTY grid unchanged.
 	a.win.SetViewport(1, 1)
@@ -151,6 +148,7 @@ func Run(opts Options) error {
 		regular = b
 		bold = b
 	}
+	var err error
 	if a.font, err = text.LoadFont(regular); err != nil {
 		return err
 	}
@@ -180,7 +178,7 @@ func Run(opts Options) error {
 	if opts.Directory != "" {
 		profile.Directory = opts.Directory
 	}
-	if err = a.newTab(profile); err != nil {
+	if err := a.newTab(profile); err != nil {
 		return err
 	}
 	defer a.closeAll()
@@ -196,9 +194,6 @@ func Run(opts Options) error {
 			a.win.RequestClose()
 		}
 		a.poll()
-		if a.win.TakeFrameRequest() {
-			a.dirty = true
-		}
 		if err := a.trimIdleMemory(time.Now()); err != nil {
 			return false, err
 		}
@@ -224,12 +219,18 @@ func Run(opts Options) error {
 	})
 }
 
-// Only animate while the cursor can actually be seen. A zero idle deadline
-// lets the native loop sleep until input or PTY output arrives.
-func (a *App) cursorCanBlink() bool {
+func (a *App) cursorVisible() bool {
 	p := a.pane()
 	return p != nil && !a.search && !a.menu && a.overlay == "" &&
 		a.textInput.composition.Text == "" && p.Scroll == 0 && !p.Session.Exited && !p.Session.Term.CursorHidden()
+}
+
+func (a *App) cursorCanBlink() bool {
+	if !a.cursorVisible() {
+		return false
+	}
+	_, blink := a.pane().Session.Term.CursorStyle()
+	return blink
 }
 
 func (a *App) idleDeadline() (time.Time, bool) {
@@ -255,11 +256,15 @@ func (a *App) idleDeadline() (time.Time, bool) {
 		}
 	}
 	if a.cursorCanBlink() {
+		if a.blinkAt.IsZero() {
+			// Returning from scrollback needs one update to arm the cursor timer.
+			return time.Time{}, false
+		}
 		if deadline.IsZero() || a.blinkAt.Before(deadline) {
 			deadline = a.blinkAt
 		}
 	}
-	for _, next := range []time.Time{a.noticeUntil, a.smokeDeadline, a.bufferTrimAt} {
+	for _, next := range []time.Time{a.noticeUntil, a.smokeDeadline, a.bufferTrimAt, a.pointerRefreshAt} {
 		if !next.IsZero() && (deadline.IsZero() || next.Before(deadline)) {
 			deadline = next
 		}
@@ -273,10 +278,24 @@ func (a *App) frameReady(now time.Time) bool {
 		return false
 	}
 	a.paintAt = now.Add(time.Second / 60)
+	a.pointerRefreshAt = time.Time{}
 	return true
 }
 
 func (a *App) advanceTimers(now time.Time) {
+	if a.win.TakeFrameRequest() {
+		if !a.nativeMouseMove {
+			a.dirty = true
+		} else if a.pointerRefreshAt.IsZero() {
+			// Onix batches pointer motion with native surface refreshes on Linux
+			// and macOS. Keep a bounded refresh for a coalesced window expose.
+			a.pointerRefreshAt = now.Add(100 * time.Millisecond)
+		}
+	}
+	a.nativeMouseMove = false
+	if !a.pointerRefreshAt.IsZero() && !now.Before(a.pointerRefreshAt) {
+		a.dirty = true
+	}
 	if a.cursorCanBlink() {
 		if !now.Before(a.blinkAt) {
 			a.blink = !a.blink
@@ -312,7 +331,8 @@ func (a *App) setFontSize(size int) {
 		a.paint.nerd = text.NewGlyphCache(a.nerdFont, float64(a.cfg.FontSize), 72)
 	}
 	if a.uiFont != nil {
-		a.paint.ui = text.NewGlyphCache(a.uiFont, float64(a.cfg.FontSize), 72)
+		a.paint.ui = text.NewGlyphCache(a.uiFont, float64(uiSize), 72)
+		a.paint.heading = text.NewGlyphCache(a.uiFont, float64(headingSize), 72)
 	}
 	a.paint.cellW = a.paint.regular.GlyphMetrics('M').Advance
 	a.paint.lineH = float32(a.cfg.FontSize) + 7
@@ -331,11 +351,11 @@ func (a *App) pane() *workspace.Pane {
 	return nil
 }
 func (a *App) newPane(p config.Profile) (*workspace.Pane, error) {
-	s, err := terminal.Start(p, 80, 24, a.cfg.Scrollback, a.win.RequestFrame)
+	s, err := terminal.Start(p, 80, 24, a.cfg.Scrollback, a.win.Wake)
 	if err != nil {
 		return nil, err
 	}
-	s.WriteClipboard = func(value string) { a.setClipboardText(value) }
+	s.WriteClipboard = func(value string) { a.setClipboardText(value, "") }
 	s.ApplyTheme(config.ThemeByName(a.cfg.Theme))
 	s.SetHistoryBudget(a.historyBudget)
 	a.scheduleMemoryTrim(time.Now())
@@ -449,18 +469,24 @@ func (a *App) poll() {
 	}
 	panes := a.pollPanes[:0]
 	for i, t := range a.tabs {
-		t.Root.Visit(func(p *workspace.Pane) { panes = append(panes, pollPane{pane: p, tab: i}) })
+		t.Root.Visit(func(p *workspace.Pane) {
+			panes = append(panes, pollPane{pane: p, tab: i, revision: p.Session.Revision})
+		})
 	}
 	deadline := time.Now().Add(4 * time.Millisecond)
 	for i, start := 0, a.pollOffset; i < len(panes); i++ {
 		index := (start + i) % len(panes)
-		p := panes[index].pane
+		entry := panes[index]
+		p := entry.pane
 		history := p.Session.HistoryLen()
+		title := p.Session.Title
 		if p.Session.PollUntil(deadline) {
 			if p.Scroll > 0 {
 				p.Scroll += max(0, p.Session.HistoryLen()-history)
 			}
-			a.dirty = true
+			if entry.tab == a.active || (p == a.tabs[entry.tab].Active && title != p.Session.Title) {
+				a.dirty = true
+			}
 			a.scheduleMemoryTrim(time.Now())
 			p.Scroll = min(p.Scroll, p.Session.HistoryLen())
 			if a.dragPane != p {
@@ -476,6 +502,9 @@ func (a *App) poll() {
 	for _, p := range panes {
 		// Another pane's output can evict rows through the shared budget even
 		// when this session had no output of its own.
+		if p.tab == a.active && (p.pane.Scroll > 0 || p.pane.Selected) && p.pane.Session.Revision != p.revision {
+			a.dirty = true
+		}
 		p.pane.Scroll = min(p.pane.Scroll, p.pane.Session.HistoryLen())
 		if !p.pane.Session.Exited {
 			a.handleTransfer(p.pane.Session)
@@ -617,13 +646,6 @@ func localDirectory(value string) string {
 		return value
 	}
 	return ""
-}
-func (a *App) addButton(label string, r workspace.Rect, active bool, action buttonAction, value int) {
-	a.buttons = append(a.buttons, button{rect: r, action: action, value: value})
-	if active {
-		a.paint.rect(r, surface)
-	}
-	a.paint.label(label, r.X+10, r.Y+(r.H-a.paint.size)/2-1, foreground, false)
 }
 func (a *App) runAction(fn func() error) {
 	if err := fn(); err != nil {

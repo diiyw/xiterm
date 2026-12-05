@@ -49,7 +49,6 @@ func paintApp(tb testing.TB) *App {
 	a.paint.canvas = graphics.NewCanvas2D(nil, int(a.width), int(a.height))
 	a.paint.solid = graphics.CreateTextureByColor(graphics.White)
 	tb.Cleanup(func() { _ = a.paint.solid.Dispose() })
-	a.logo = a.paint.solid
 	a.cfg.Profiles = []config.Profile{{Name: "Default 中文", Shell: "/bin/sh"}}
 	for _, tab := range a.tabs {
 		tab.Root.Layout(workspace.Rect{Y: tabsH, W: a.width, H: a.height - tabsH})

@@ -4,6 +4,7 @@
 static id xitermKeyMonitor;
 static NSMutableArray<NSArray<NSNumber *> *> *xitermModifierSnapshots;
 static NSMutableArray<id> *xitermInputObservers;
+static BOOL xitermWindowMoved;
 
 static void xitermInvalidateInputCoordinates(NSWindow *window) {
     // The caret can be unchanged in the view while its screen coordinates
@@ -60,6 +61,7 @@ static int xitermCanonicalKey(NSEvent *event) {
 
 void xiterm_install_key_modifiers(uintptr_t handle) {
     NSWindow *window = (NSWindow *)handle;
+    xitermWindowMoved = NO;
     xitermModifierSnapshots = [[NSMutableArray alloc] init];
     xitermInputObservers = [[NSMutableArray alloc] init];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
@@ -69,6 +71,7 @@ void xiterm_install_key_modifiers(uintptr_t handle) {
                                       NSWindowDidChangeBackingPropertiesNotification,
                                       NSWindowDidBecomeKeyNotification]) {
         id observer = [center addObserverForName:name object:window queue:nil usingBlock:^(NSNotification *notification) {
+            if ([notification.name isEqualToString:NSWindowDidMoveNotification]) xitermWindowMoved = YES;
             xitermInvalidateInputCoordinates(window);
         }];
         [xitermInputObservers addObject:observer];
@@ -100,6 +103,13 @@ int xiterm_next_key_modifiers(int key) {
         if (code == key) return flags;
     }
     return -1;
+}
+
+int xiterm_take_window_moved(void) {
+    // AppKit can consume all pointer motion during a native drag.
+    BOOL moved = xitermWindowMoved;
+    xitermWindowMoved = NO;
+    return moved;
 }
 
 void xiterm_remove_key_modifiers(void) {

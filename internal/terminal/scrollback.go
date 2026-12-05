@@ -23,15 +23,15 @@ type historyStyle struct {
 }
 
 type historyLine struct {
-	text     string
-	cells    []historyCell
-	styles   []historyStyle
-	sequence uint64
-	cols     int
+	text          string
+	cells         []historyCell
+	styles        []historyStyle
+	sequence      uint64
+	hasHiddenText bool // a zero-width cell contributes bytes to text
 }
 
 func packHistoryLine(line uv.Line) historyLine {
-	packed := historyLine{cols: len(line)}
+	var packed historyLine
 	textLen, runs := 0, 1
 	ascii, styled := true, false
 	var previous historyStyle
@@ -40,11 +40,13 @@ func packHistoryLine(line uv.Line) historyLine {
 		textLen += len(c.Content)
 		ascii = ascii && len(c.Content) == 1 && c.Content[0] < 0x80 && c.Width == 1
 		next := historyStyle{style: c.Style, link: c.Link}
-		if i > 0 && next != previous {
-			runs++
+		if next != previous {
+			if i > 0 {
+				runs++
+			}
+			styled = true
+			previous = next
 		}
-		styled = styled || next != (historyStyle{})
-		previous = next
 	}
 	if !ascii {
 		packed.cells = make([]historyCell, len(line))
@@ -59,15 +61,20 @@ func packHistoryLine(line uv.Line) historyLine {
 		c := &line[i]
 		if styled {
 			next := historyStyle{style: c.Style, link: c.Link}
-			if i > 0 && next != last {
-				last.end = uint32(i)
-				packed.styles = append(packed.styles, last)
+			if next != last {
+				if i > 0 {
+					last.end = uint32(i)
+					packed.styles = append(packed.styles, last)
+				}
+				last = next
 			}
-			last = next
 		}
 		content.WriteString(c.Content)
 		if !ascii {
 			packed.cells[i] = historyCell{uint32(content.Len()), uint32(c.Width)}
+			if c.Width == 0 && c.Content != "" {
+				packed.hasHiddenText = true
+			}
 		}
 	}
 	if styled {
@@ -86,17 +93,28 @@ func (l *historyLine) bytes() int {
 	return n
 }
 
+func (l *historyLine) columns() int {
+	if l.cells == nil {
+		return len(l.text)
+	}
+	return len(l.cells)
+}
+
+// byteOffset gives the start of a column, including the boundary after the last cell.
+func (l *historyLine) byteOffset(col int) int {
+	if col == 0 || l.cells == nil {
+		return col
+	}
+	return int(l.cells[col-1].end)
+}
+
 func (l *historyLine) cell(x int) uv.Cell {
 	var cell uv.Cell
 	if l.cells == nil {
 		cell = uv.Cell{Content: l.text[x : x+1], Width: 1}
 	} else {
 		c := l.cells[x]
-		var start uint32
-		if x > 0 {
-			start = l.cells[x-1].end
-		}
-		cell = uv.Cell{Content: l.text[start:c.end], Width: int(c.width)}
+		cell = uv.Cell{Content: l.text[l.byteOffset(x):c.end], Width: int(c.width)}
 	}
 	lo, hi := 0, len(l.styles)
 	for lo < hi {
@@ -168,6 +186,7 @@ type scrollback struct {
 	budget      *HistoryBudget
 	lines       []historyLine
 	start, size int
+	discarded   uint64 // total packed rows removed from the front, including clears
 	bytes       int
 	maxLines    int
 	viewStart   int
@@ -182,6 +201,7 @@ func (h *scrollback) clear() {
 	h.lines = nil
 	h.decoded = nil
 	h.viewStart, h.viewEnd = 0, 0
+	h.discarded += uint64(h.size)
 	h.start, h.size, h.bytes = 0, 0, 0
 }
 
@@ -195,6 +215,7 @@ func (h *scrollback) drop() {
 	delete(h.decoded, h.start)
 	h.start = (h.start + 1) % len(h.lines)
 	h.size--
+	h.discarded++
 	if h.revision != nil {
 		(*h.revision)++
 	}
@@ -240,12 +261,16 @@ func (h *scrollback) push(line uv.Line) {
 	}
 }
 
+func (h *scrollback) line(row int) *historyLine {
+	return &h.lines[(h.start+row)%len(h.lines)]
+}
+
 func (h *scrollback) cellValue(x, row int) (uv.Cell, bool) {
 	if x < 0 || row < 0 || row >= h.size {
 		return uv.Cell{}, false
 	}
-	line := &h.lines[(h.start+row)%len(h.lines)]
-	if x >= line.cols {
+	line := h.line(row)
+	if x >= line.columns() {
 		return uv.Cell{}, false
 	}
 	return line.cell(x), true
@@ -261,12 +286,12 @@ func (h *scrollback) cell(x, row int) *uv.Cell {
 	}
 	index := (h.start + row) % len(h.lines)
 	line := &h.lines[index]
-	if x < 0 || x >= line.cols {
+	if x < 0 || x >= line.columns() {
 		return nil
 	}
 	decoded, ok := h.decoded[index]
 	if !ok {
-		decoded = make(uv.Line, line.cols)
+		decoded = make(uv.Line, line.columns())
 		for i := range decoded {
 			decoded[i] = line.cell(i)
 		}

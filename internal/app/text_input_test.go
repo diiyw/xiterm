@@ -90,7 +90,7 @@ func TestTextInputCaretFollowsSearch(t *testing.T) {
 	defer font.Dispose()
 	a := &App{search: true, width: 800, paint: painter{regular: font.GlyphCache(15, 72), lineH: 22}}
 	config := a.textInputConfig()
-	if !config.Active || config.Caret != (input.TextInputRect{X: 70, Y: 52, Width: 2, Height: 22}) {
+	if !config.Active || config.Caret != (input.TextInputRect{X: 70, Y: 52, Width: 2, Height: searchCaretH}) {
 		t.Fatalf("search caret = %+v", config)
 	}
 	a.query = "find"
@@ -124,7 +124,7 @@ func TestSearchCompositionUsesVisibleFieldWithoutEditingQuery(t *testing.T) {
 		t.Fatal("IME typing or cancellation changed the search")
 	}
 	a.textComposition(input.TextComposition{})
-	if queryX, _, _ := a.searchTextLayout(); queryX != searchTextX || a.textInput.composition.Text != "" {
+	if queryX, caret, _ := a.searchTextLayout(); caret != queryX+a.paint.labelWidth(a.query) || a.textInput.composition.Text != "" {
 		t.Fatal("search content did not reset after the composition ended")
 	}
 }

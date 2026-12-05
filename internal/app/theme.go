@@ -7,6 +7,10 @@ import (
 )
 
 var (
+	noticeBG   = rgb(0x182925)
+	noticeEdge = rgb(0x496457)
+	noticeText = rgb(0xf1f7f1)
+
 	background, chrome, surface, border  graphics.ColorRGBA
 	foreground, muted, accent, selection graphics.ColorRGBA
 	searchHighlight                      graphics.ColorRGBA

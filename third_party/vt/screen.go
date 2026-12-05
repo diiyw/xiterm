@@ -384,18 +384,29 @@ func (s *Screen) DeleteLine(n int) bool {
 		return false
 	}
 
-	// Save lines to scrollback if we're at the top of the scroll region
-	// and the scroll region uses the full width (typical terminal scroll).
-	// This captures lines that would be lost during scroll up operations.
-	if s.scrollback != nil && y == scroll.Min.Y &&
-		scroll.Min.X == 0 && scroll.Max.X == s.buf.Width() {
-		// Save lines that will be deleted
-		linesToSave := min(n, scroll.Max.Y-y)
-		s.scrollback.PushN(s.buf, y, linesToSave)
+	if scroll.Min.X != 0 || scroll.Max.X != s.buf.Width() {
+		s.buf.DeleteLineArea(y, n, s.blankCell(), scroll)
+		return true
 	}
 
-	s.buf.DeleteLineArea(y, n, s.blankCell(), scroll)
-
+	rows := s.buf.Lines[y:scroll.Max.Y]
+	n = min(n, len(rows))
+	if s.scrollback != nil && y == scroll.Min.Y {
+		s.scrollback.PushN(s.buf, y, n)
+	}
+	// Move whole rows. The displaced row buffers end up at the bottom where
+	// they can be filled with the current erase background and reused.
+	for src := n; src < len(rows); src++ {
+		rows[src-n], rows[src] = rows[src], rows[src-n]
+	}
+	blank := uv.EmptyCell
+	blank.Style.Bg = s.cur.Pen.Bg
+	for _, row := range rows[len(rows)-n:] {
+		for x := range row {
+			row[x] = blank
+		}
+	}
+	s.touchArea(uv.Rect(0, y, scroll.Max.X, len(rows)))
 	return true
 }
 

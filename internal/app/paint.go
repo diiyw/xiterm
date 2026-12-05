@@ -8,6 +8,7 @@ import (
 	"github.com/diiyw/xiterm/assets"
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/graphics"
+	"github.com/onix-engine/onix/render"
 	"github.com/onix-engine/onix/text"
 )
 
@@ -22,12 +23,15 @@ func fromColor(c color.Color, fallback graphics.ColorRGBA) graphics.ColorRGBA {
 	return graphics.ColorFromRGBA(uint8(r>>8), uint8(g>>8), uint8(b>>8), uint8(a>>8))
 }
 
+const uiSize float32 = 14
+const headingSize float32 = 21
+
 type painter struct {
 	canvas        *graphics.Canvas2D
 	solid         *graphics.Texture
 	regular, bold *text.GlyphCache
 	nerd          *text.GlyphCache
-	ui            *text.GlyphCache
+	ui, heading   *text.GlyphCache
 	cellW, lineH  float32
 	size          float32
 }
@@ -39,8 +43,14 @@ func (p *painter) disposeGlyphCaches() {
 	_ = p.regular.Dispose()
 	_ = p.nerd.Dispose()
 	_ = p.ui.Dispose()
+	_ = p.heading.Dispose()
 	p.regular, p.bold, p.nerd = nil, nil, nil
-	p.ui = nil
+	p.ui, p.heading = nil, nil
+}
+
+func (p *painter) snap(v float32) float32 {
+	scale := p.canvas.RasterScale()
+	return float32(math.Round(float64(v)*scale) / scale)
 }
 
 func (p *painter) rect(r workspace.Rect, c graphics.ColorRGBA) {
@@ -50,23 +60,35 @@ func (p *painter) rect(r workspace.Rect, c graphics.ColorRGBA) {
 	// Grid fills need hard edges: independently antialiased shapes leave seams
 	// where adjacent cells meet, especially at fractional split-pane origins.
 	// Snap both edges to physical pixels rather than rounding each width.
-	scale := p.canvas.RasterScale()
-	snap := func(v float32) float32 { return float32(math.Round(float64(v)*scale) / scale) }
-	x, y := snap(r.X), snap(r.Y)
-	w, h := snap(r.X+r.W)-x, snap(r.Y+r.H)-y
+	x, y := p.snap(r.X), p.snap(r.Y)
+	w, h := p.snap(r.X+r.W)-x, p.snap(r.Y+r.H)-y
 	if w <= 0 || h <= 0 {
 		return
 	}
 	p.canvas.BindTexture(p.solid)
 	p.canvas.DrawTintedAffine([6]float32{w, 0, x, 0, h, y}, [6]float32{1, 0, 0, 0, 1, 0}, c, 1)
 }
+func (p *painter) rounded(r workspace.Rect, radius float32, fill, stroke graphics.ColorRGBA, strokeWidth float32) {
+	p.canvas.DrawShapeAffine([6]float32{r.W, 0, r.X, 0, r.H, r.Y}, [6]float32{1, 0, 0, 0, 1, 0}, r.W, r.H, render.ShapeRoundedRect, fill, stroke, radius, strokeWidth, 1)
+}
+
+func (p *painter) panel(r workspace.Rect) {
+	shadow := r
+	shadow.Y += 3
+	p.rounded(shadow, 10, withAlpha(graphics.Black, .12), border, 0)
+	p.rounded(r, 10, surface, border, 1)
+}
+
 func (p *painter) label(value string, x, y float32, c graphics.ColorRGBA, bold bool) float32 {
-	cache := p.labelCache()
+	return p.drawText(p.labelCache(), value, x, y+uiSize, c, bold)
+}
+
+func (p *painter) drawText(cache *text.GlyphCache, value string, x, baseline float32, c graphics.ColorRGBA, bold bool) float32 {
 	for _, r := range value {
 		g := cache.Glyph(r)
-		p.glyph(cache, g, x, y+p.size, c)
+		p.glyph(cache, g, x, baseline, c)
 		if bold {
-			p.glyph(cache, g, x+0.35, y+p.size, c)
+			p.glyph(cache, g, x+1/float32(p.canvas.RasterScale()), baseline, c)
 		}
 		x += g.Advance
 	}
@@ -81,24 +103,28 @@ func (p *painter) labelCache() *text.GlyphCache {
 }
 
 func (p *painter) labelWidth(value string) float32 {
+	return textWidth(p.labelCache(), value)
+}
+
+func textWidth(cache *text.GlyphCache, value string) float32 {
 	var width float32
 	for _, r := range value {
-		width += p.labelCache().GlyphMetrics(r).Advance
+		width += cache.GlyphMetrics(r).Advance
 	}
 	return width
 }
 
-func (p *painter) preedit(value string, x, y, right float32, fg, bg graphics.ColorRGBA) {
-	width := min(p.labelWidth(value), right-x)
+func (p *painter) preedit(cache *text.GlyphCache, value string, x, y, right, size, height float32, fg, bg graphics.ColorRGBA) {
+	width := min(textWidth(cache, value), right-x)
 	if width <= 0 {
 		return
 	}
-	line := workspace.Rect{X: x, Y: y, W: width, H: p.lineH}
+	line := workspace.Rect{X: x, Y: y, W: width, H: height}
 	p.rect(line, bg)
 	p.canvas.PushClipRect(line.X, line.Y, line.W, line.H)
-	p.label(value, x, y, fg, false)
+	p.drawText(cache, value, x, y+size, fg, false)
 	p.canvas.PopClipRect()
-	p.rect(workspace.Rect{X: x, Y: y + min(p.size+2, p.lineH-1), W: width, H: 1}, fg)
+	p.rect(workspace.Rect{X: x, Y: y + min(size+2, height-1), W: width, H: 1}, fg)
 }
 
 func (p *painter) shortenLabel(value string, width float32) string {
@@ -162,7 +188,7 @@ func (p *painter) glyph(cache *text.GlyphCache, g text.Glyph, x, baseline float3
 	}
 	cache.FlushUploads()
 	p.canvas.BindTexture(atlas)
-	p.canvas.DrawTintedAffine([6]float32{float32(g.Width), 0, x + g.OffsetX, 0, float32(g.Height), baseline + g.OffsetY}, [6]float32{float32(g.Width) / float32(atlas.Width), 0, float32(g.X) / float32(atlas.Width), 0, float32(g.Height) / float32(atlas.Height), float32(g.Y) / float32(atlas.Height)}, c, 1)
+	p.canvas.DrawTintedAffine([6]float32{float32(g.Width), 0, p.snap(x + g.OffsetX), 0, float32(g.Height), p.snap(baseline + g.OffsetY)}, [6]float32{float32(g.Width) / float32(atlas.Width), 0, float32(g.X) / float32(atlas.Width), 0, float32(g.Height) / float32(atlas.Height), float32(g.Y) / float32(atlas.Height)}, c, 1)
 	g.KeepAlive(p.canvas)
 }
 func (p *painter) cell(c *uv.Cell, x, y float32, fg, bg graphics.ColorRGBA) {

@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/vt"
 	"github.com/diiyw/xiterm/internal/terminal"
 	"github.com/onix-engine/onix/graphics"
+	"github.com/onix-engine/onix/input"
 )
 
 func TestWideCellBackground(t *testing.T) {
@@ -51,5 +52,33 @@ func TestWideCellBackground(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCompactPreferencesKeepScrolledControlsInsideBody(t *testing.T) {
+	a := paintApp(t)
+	a.width, a.height = 480, 320
+	a.openOverlay("settings")
+	a.keydown(input.KeyPageDown)
+	a.draw()
+	frame, body, contentH := a.dialogLayout()
+	if a.overlayScroll != contentH-body.H || a.overlayScroll == 0 {
+		t.Fatalf("page down did not reveal the last preferences row: %v", a.overlayScroll)
+	}
+	for _, b := range a.buttons {
+		switch b.action {
+		case actionSelectTheme, actionFontDelta:
+			if b.rect.H > 0 && (b.rect.Y < body.Y || b.rect.Y+b.rect.H > body.Y+body.H) {
+				t.Fatalf("scrolled control overlaps dialog header or footer: %+v", b)
+			}
+		}
+	}
+	a.mouseDown(frame.X+10, frame.Y+10, input.MouseLeft)
+	if a.overlay != "settings" {
+		t.Fatal("clicking the dialog background dismissed preferences")
+	}
+	a.mouseDown(0, 0, input.MouseLeft)
+	if a.overlay != "" {
+		t.Fatal("clicking outside the dialog did not dismiss preferences")
 	}
 }

@@ -6,6 +6,7 @@ package app
 #include <stdint.h>
 void xiterm_install_key_modifiers(uintptr_t window);
 int xiterm_next_key_modifiers(int key);
+int xiterm_take_window_moved(void);
 void xiterm_remove_key_modifiers(void);
 */
 import "C"
@@ -17,6 +18,7 @@ import (
 
 func (a *App) installNativeInput() func() {
 	C.xiterm_install_key_modifiers(C.uintptr_t(a.win.NativeHandle()))
+	a.windowMoved = func() bool { return C.xiterm_take_window_moved() != 0 }
 	a.keyModifiers = func(key input.KeyCode) (uv.KeyMod, bool) {
 		flags := int(C.xiterm_next_key_modifiers(C.int(key)))
 		if flags < 0 {
@@ -32,6 +34,7 @@ func (a *App) installNativeInput() func() {
 	}
 	return func() {
 		a.keyModifiers = nil
+		a.windowMoved = nil
 		C.xiterm_remove_key_modifiers()
 	}
 }

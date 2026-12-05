@@ -86,7 +86,12 @@ func (a *App) bindInput() {
 		a.dirty = true
 		a.blink = false
 	})
-	a.win.OnKeyup(func(key input.KeyCode) { delete(a.keys, key) })
+	a.win.OnKeyup(func(key input.KeyCode) {
+		delete(a.keys, key)
+		if a.updateLinkHover() {
+			a.dirty = true
+		}
+	})
 	a.win.OnTextInput(func(value string) {
 		a.scheduleMemoryTrim(time.Now())
 		a.textComposition(input.TextComposition{})
@@ -160,11 +165,18 @@ func (a *App) bindInput() {
 		a.scheduleMemoryTrim(time.Now())
 		a.mouseDown(float32(x), float32(y), b)
 	})
-	a.win.OnMouseMove(func(x, y float64) { a.mouseMove(float32(x), float32(y)) })
+	a.win.OnMouseMove(func(x, y float64) {
+		a.nativeMouseMove = (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && a.win.FrameRequested()
+		a.mouseMove(float32(x), float32(y))
+	})
 	a.win.OnMouseUp(func(x, y float64, b input.MouseButton) { a.mouseUp(float32(x), float32(y), b) })
 	a.win.OnMouseWheel(func(_, dy float64) {
 		a.scheduleMemoryTrim(time.Now())
-		if a.overlay != "" || a.search || a.menu || a.tabDrag.tab != nil {
+		if a.overlay != "" {
+			a.scrollOverlay(-float32(dy) * 36)
+			return
+		}
+		if a.search || a.menu || a.tabDrag.tab != nil {
 			return
 		}
 		if p := a.pane(); p != nil {
@@ -224,6 +236,9 @@ func (a *App) keydown(key input.KeyCode) {
 		a.dragSplit = nil
 		a.mousePane = nil
 		a.linkClick = linkClick{}
+		a.windowPress = button{}
+		a.titleBarClick = titleBarClick{}
+		a.titleBarPressed = false
 		if p := a.pane(); p != nil {
 			p.Selected = false
 			if !dismissing {
@@ -283,10 +298,10 @@ func (a *App) keydown(key input.KeyCode) {
 			a.paste()
 			return
 		case input.KeyP:
-			a.overlay = "profiles"
+			a.openOverlay("profiles")
 			return
 		case input.KeyComma:
-			a.overlay = "settings"
+			a.openOverlay("settings")
 			return
 		case input.KeyEqual:
 			a.setFontSize(a.cfg.FontSize + 1)
@@ -335,7 +350,7 @@ func (a *App) keydown(key input.KeyCode) {
 		if a.overlay == "help" {
 			a.overlay = ""
 		} else {
-			a.overlay = "help"
+			a.openOverlay("help")
 		}
 		return
 	}
@@ -348,6 +363,17 @@ func (a *App) keydown(key input.KeyCode) {
 		return
 	}
 	if a.overlay != "" {
+		_, body, _ := a.dialogLayout()
+		switch key {
+		case input.KeyUp:
+			a.scrollOverlay(-30)
+		case input.KeyDown:
+			a.scrollOverlay(30)
+		case input.KeyPageUp:
+			a.scrollOverlay(-body.H)
+		case input.KeyPageDown:
+			a.scrollOverlay(body.H)
+		}
 		return
 	}
 	p := a.pane()
@@ -452,17 +478,17 @@ func (a *App) copySelection() {
 		a.notify("Drag to select terminal text first")
 		return
 	}
-	if a.setClipboardText(p.Session.Selection(p.SelectionStart, p.SelectionEnd)) {
-		a.notify("Selection copied")
-	}
+	a.setClipboardText(p.Session.Selection(p.SelectionStart, p.SelectionEnd), "Selection copied")
 }
 
-func (a *App) setClipboardText(value string) bool {
-	if a.win.SetClipboardText(value) {
-		return true
-	}
-	a.notify("Could not copy to clipboard")
-	return false
+func (a *App) setClipboardText(value, successMessage string) {
+	a.win.SetClipboardText(value, func(ok bool) {
+		if !ok {
+			a.notify("Could not copy to clipboard")
+		} else if successMessage != "" {
+			a.notify(successMessage)
+		}
+	})
 }
 
 func (a *App) position(p *workspace.Pane, x, y float32) terminal.Position {
@@ -471,8 +497,15 @@ func (a *App) position(p *workspace.Pane, x, y float32) terminal.Position {
 	return terminal.Position{Row: p.Session.HistoryLen() - p.Scroll + row, Col: col}
 }
 func (a *App) mouseDown(x, y float32, b input.MouseButton) {
+	previousTitleClick := a.titleBarClick
+	if a.titleBarPressed {
+		previousTitleClick = titleBarClick{}
+	}
+	a.titleBarClick = titleBarClick{}
+	a.titleBarPressed = false
 	a.mouseX, a.mouseY = x, y
 	a.linkClick = linkClick{}
+	a.windowPress = button{}
 	a.dirty = true
 	a.endTabDrag()
 	if b == input.MouseRight {
@@ -502,6 +535,10 @@ func (a *App) mouseDown(x, y float32, b input.MouseButton) {
 	if b != input.MouseLeft {
 		return
 	}
+	if control := a.windowButtonAt(x, y); control.rect.W > 0 {
+		a.windowPress = control
+		return
+	}
 	for i := len(a.buttons) - 1; i >= 0; i-- {
 		if a.buttons[i].rect.Contains(x, y) {
 			button := a.buttons[i]
@@ -513,7 +550,16 @@ func (a *App) mouseDown(x, y float32, b input.MouseButton) {
 		}
 	}
 	if a.overlay != "" {
-		a.overlay = ""
+		frame, _, _ := a.dialogLayout()
+		if !frame.Contains(x, y) {
+			a.overlay = ""
+		}
+		return
+	}
+	if y >= 0 && y < tabsH {
+		if x >= 0 && x < a.width {
+			a.pressTitleBar(x, y, previousTitleClick)
+		}
 		return
 	}
 	if t := a.tab(); t != nil {
@@ -610,24 +656,51 @@ func modifiedSequence(key input.KeyCode, mods uv.KeyMod) string {
 	return modifiedSequences[parameter-1][index]
 }
 
-func (a *App) mouseMove(x, y float32) {
+func (a *App) setPointerPosition(x, y float32) {
+	for _, r := range a.hoverRects {
+		if r.Contains(a.mouseX, a.mouseY) != r.Contains(x, y) {
+			a.dirty = true
+			break
+		}
+	}
 	a.mouseX, a.mouseY = x, y
-	defer a.updateLinkHover()
+}
+
+func (a *App) mouseMove(x, y float32) {
+	a.setPointerPosition(x, y)
+	if a.updateLinkHover() {
+		a.dirty = true
+	}
+	if !a.titleBarClick.at.IsZero() && !a.titleBarClick.near(x, y) {
+		a.titleBarClick = titleBarClick{}
+		if a.titleBarPressed {
+			a.titleBarPressed = false
+			if a.win != nil {
+				a.win.StartWindowDrag()
+			}
+			return
+		}
+	}
 	if abs(x-a.linkClick.x) > 4 || abs(y-a.linkClick.y) > 4 {
 		a.linkClick = linkClick{}
 	}
-	a.dirty = true
 	if a.tabDrag.tab != nil {
 		a.moveTabDrag(x)
 		return
 	}
 	if a.menu {
-		a.menuIndex = a.menuItemAt(x, y)
+		if index := a.menuItemAt(x, y); index != a.menuIndex {
+			a.menuIndex = index
+			a.dirty = true
+		}
 		return
 	}
 	if a.dragSplit != nil {
+		ratio := a.dragSplit.Ratio
 		a.dragSplit.DragDivider(x, y)
-		a.dirty = true
+		if a.dragSplit.Ratio != ratio {
+			a.dirty = true
+		}
 		return
 	}
 	if a.mousePane != nil {
@@ -640,20 +713,34 @@ func (a *App) mouseMove(x, y float32) {
 		return
 	}
 	if a.dragPane != nil {
-		a.dragPane.SelectionEnd = a.position(a.dragPane, x, y)
-		a.dragPane.Selected = a.dragPane.SelectionStart != a.dragPane.SelectionEnd
-		a.dirty = true
+		if end := a.position(a.dragPane, x, y); end != a.dragPane.SelectionEnd {
+			a.dragPane.SelectionEnd = end
+			a.dragPane.Selected = a.dragPane.SelectionStart != end
+			a.dirty = true
+		}
 	}
 }
 
 func (a *App) mouseUp(x, y float32, b input.MouseButton) {
-	a.mouseX, a.mouseY = x, y
+	a.setPointerPosition(x, y)
 	a.scheduleMemoryTrim(time.Now())
 	if a.mousePane != nil {
 		a.mousePane.Session.SendMouse(uv.MouseReleaseEvent(a.mouseEvent(a.mousePane, x, y, uv.MouseLeft)))
 		a.mousePane = nil
 	}
 	if b == input.MouseLeft {
+		a.titleBarPressed = false
+		if !a.titleBarClick.near(x, y) {
+			a.titleBarClick = titleBarClick{}
+		}
+		if press := a.windowPress; press.rect.W > 0 {
+			a.windowPress = button{}
+			a.dirty = true
+			if a.windowButtonAt(x, y).action == press.action {
+				a.activateButton(press.action, 0)
+			}
+			return
+		}
 		click := a.linkClick
 		a.linkClick = linkClick{}
 		if click.hit.link.URL != "" && a.dragPane == click.hit.pane && !a.dragPane.Selected && abs(x-click.x) <= 4 && abs(y-click.y) <= 4 && a.linkAt(x, y) == click.hit {
@@ -665,6 +752,8 @@ func (a *App) mouseUp(x, y float32, b input.MouseButton) {
 		}
 		a.dragPane = nil
 		a.dragSplit = nil
-		a.updateLinkHover()
+		if a.updateLinkHover() {
+			a.dirty = true
+		}
 	}
 }

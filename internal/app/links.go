@@ -54,20 +54,27 @@ func (a *App) linkAt(x, y float32) linkHit {
 	return linkHit{pane: p, link: p.Session.WebLinkAt(pos)}
 }
 
-func (a *App) updateLinkHover() {
+func (a *App) updateLinkHover() bool {
 	key := linkHoverKey{}
 	if a.dragPane == nil && a.dragSplit == nil && a.mousePane == nil && a.tabDrag.tab == nil {
 		if p, pos := a.linkPosition(a.mouseX, a.mouseY); p != nil {
 			key = linkHoverKey{pane: p, position: pos, revision: p.Session.Revision, width: p.Session.Term.Width()}
 		}
 	}
-	if key != a.linkHoverKey {
-		a.linkHoverKey = key
-		a.hoverLink = linkHit{}
-		if key.pane != nil {
-			a.hoverLink = linkHit{pane: key.pane, link: key.pane.Session.WebLinkAt(key.position)}
+	if key == a.linkHoverKey {
+		return false
+	}
+	a.linkHoverKey = key
+	var hit linkHit
+	if key.pane != nil {
+		if link := key.pane.Session.WebLinkAt(key.position); link.URL != "" {
+			hit = linkHit{pane: key.pane, link: link}
 		}
 	}
+	if hit == a.hoverLink {
+		return false
+	}
+	a.hoverLink = hit
 	if a.win != nil {
 		cursor := input.CursorDefault
 		if a.hoverLink.link.URL != "" {
@@ -75,6 +82,7 @@ func (a *App) updateLinkHover() {
 		}
 		a.win.SetCursor(cursor)
 	}
+	return true
 }
 
 func (a *App) openWebLink(value string) {

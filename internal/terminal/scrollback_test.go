@@ -97,6 +97,40 @@ func TestCompactHistorySearchSelectionAndResize(t *testing.T) {
 	}
 }
 
+func TestSelectionAtPackedColumnBoundaries(t *testing.T) {
+	s := compactSession(t, 8, 2, 4)
+	s.history.push(nil) // This row will wrap out of the ring.
+	s.history.push(uv.Line{{Content: "A", Width: 1}, uv.EmptyCell, {Content: "B", Width: 1}, uv.EmptyCell})
+	s.history.push(uv.Line{{Content: "中", Width: 2}, {}, {Content: "e\u0301", Width: 1}, uv.EmptyCell, {Content: "界", Width: 2}, {}})
+	s.history.push(uv.Line{{Content: "X", Width: 1}, {Content: "\u0300", Width: 0}, {Content: "Y", Width: 1}, uv.EmptyCell})
+	s.history.push(nil)
+	feedSession(s, "live界\r\nlast")
+	for _, tc := range []struct {
+		a, b Position
+		want string
+	}{
+		{Position{0, -2}, Position{0, 7}, "  A B"},
+		{Position{0, 1}, Position{0, 7}, " B"},
+		{Position{1, 0}, Position{1, 0}, "中"},
+		{Position{1, 1}, Position{1, 1}, ""},
+		{Position{1, 4}, Position{1, 1}, "e\u0301 界"},
+		{Position{2, 1}, Position{2, 3}, "Y"},
+		{Position{5, 1}, Position{0, 2}, "B\n中e\u0301 界\nXY\n\nlive界\nla"},
+	} {
+		if got := s.Selection(tc.a, tc.b); got != tc.want {
+			t.Fatalf("selection %v to %v = %q, want %q", tc.a, tc.b, got, tc.want)
+		}
+	}
+	s.Term.Resize(3, 2)
+	if got := s.Selection(Position{0, 0}, Position{2, 1}); got != "A B\n中e\u0301\nX" {
+		t.Fatalf("selection after resize = %q", got)
+	}
+	feedSession(s, "\x1b[?1049hALT")
+	if got := s.Selection(Position{0, 0}, Position{0, 2}); got != "ALT" {
+		t.Fatalf("alternate screen selection = %q", got)
+	}
+}
+
 func TestCompactHistoryZeroDisablesHistory(t *testing.T) {
 	s := compactSession(t, 30, 3, 0)
 	feedSession(s, strings.Repeat("no history\r\n", 100))

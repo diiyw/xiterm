@@ -15,6 +15,7 @@ type textInputState struct {
 }
 
 const searchTextX float32 = 70
+const searchCaretH float32 = 20
 
 // textInputConfig uses the same logical coordinates as the painted text. Onix
 // converts the caret to native window coordinates for the IME candidate panel.
@@ -47,7 +48,7 @@ func (a *App) caretConfig() input.TextInputConfig {
 		config.Active = true
 		config.Caret = input.TextInputRect{
 			X: x, Y: tabsH + 10,
-			Width: 2, Height: a.paint.lineH,
+			Width: 2, Height: searchCaretH,
 		}
 		return config
 	}
@@ -77,8 +78,8 @@ func (a *App) searchTextLayout() (queryX, preeditX, right float32) {
 	if a.textInput.search && a.textInput.composition.Text != "" {
 		width := a.paint.labelWidth(a.textInput.composition.Text)
 		preeditX = min(end, max(searchTextX, right-width))
-		queryX += preeditX - end
 	}
+	queryX += preeditX - end
 	return
 }
 

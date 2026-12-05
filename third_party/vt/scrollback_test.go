@@ -1,8 +1,56 @@
 package vt
 
 import (
+	"slices"
 	"testing"
+
+	uv "github.com/charmbracelet/ultraviolet"
 )
+
+func TestDeleteLineMovesOnlyTheScrollRegion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		area    uv.Rectangle
+		y, n    int
+		history int
+	}{
+		{"full width", uv.Rect(0, 1, 6, 4), 1, 2, 2},
+		{"from middle", uv.Rect(0, 1, 6, 4), 2, 1, 0},
+		{"past bottom", uv.Rect(0, 1, 6, 4), 1, 99, 4},
+		{"horizontal margins", uv.Rect(1, 1, 4, 4), 1, 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := NewEmulator(6, 6)
+			defer e.Close()
+			e.WriteString("000000\r\n1界111\r\n2界222\r\n3界333\r\n4界444\r\n555555\x1b[44m")
+			s := e.scr
+			s.scroll = tc.area
+			s.setCursor(tc.area.Min.X, tc.y, false)
+			want := uv.NewRenderBuffer(6, 6)
+			for y, row := range s.buf.Lines {
+				copy(want.Lines[y], row)
+			}
+			want.DeleteLineArea(tc.y, tc.n, s.blankCell(), tc.area)
+			s.ClearTouched()
+			if !s.DeleteLine(tc.n) || s.scrollback.Len() != tc.history {
+				t.Fatalf("delete produced %d history rows, want %d", s.scrollback.Len(), tc.history)
+			}
+			for y, row := range s.buf.Lines {
+				if !slices.Equal(row, want.Lines[y]) {
+					t.Fatalf("row %d differs after delete", y)
+				}
+				if y >= tc.y && y < tc.area.Max.Y && (len(s.Touched()) <= y || s.Touched()[y] == nil) {
+					t.Fatalf("changed row %d was not marked for redraw", y)
+				}
+			}
+			for y := range tc.history {
+				if got := s.scrollback.Line(y)[0].Content; got != string(rune('1'+y)) {
+					t.Fatalf("recycling changed history row %d to %q", y, got)
+				}
+			}
+		})
+	}
+}
 
 func TestScrollback(t *testing.T) {
 	t.Run("basic push and len", func(t *testing.T) {

@@ -446,6 +446,13 @@ func (s *Session) HistoryLen() int {
 	return n
 }
 
+func (s *Session) packedHistory() *scrollback {
+	if s.Term.IsAltScreen() {
+		return nil
+	}
+	return s.history
+}
+
 // ClearHistory also drops the line references retained by vt's backing slice.
 // ClearScrollback alone only resets its length, keeping old cells alive.
 func (s *Session) ClearHistory() {
@@ -490,16 +497,8 @@ func (s *Session) cellValue(x, row int) (uv.Cell, bool) {
 }
 
 func (s *Session) Line(row int) string {
-	var b strings.Builder
-	for x := 0; x < s.Term.Width(); x++ {
-		c, ok := s.cellValue(x, row)
-		if !ok {
-			b.WriteByte(' ')
-		} else if c.Width > 0 {
-			b.WriteString(c.Content)
-		}
-	}
-	return strings.TrimRight(b.String(), " ")
+	var scratch strings.Builder
+	return s.selectedText(row, 0, s.Term.Width()-1, &scratch)
 }
 
 type Position struct{ Row, Col int }
@@ -509,31 +508,47 @@ func (s *Session) Selection(a, b Position) string {
 	if a.Row > b.Row || a.Row == b.Row && a.Col > b.Col {
 		a, b = b, a
 	}
-	var out strings.Builder
-	line := make([]byte, 0, s.Term.Width())
+	var scratch strings.Builder
+	if a.Row == b.Row {
+		return s.selectedText(a.Row, a.Col, b.Col, &scratch)
+	}
+	width := s.Term.Width()
+	lines := make([]string, b.Row-a.Row+1)
 	for row := a.Row; row <= b.Row; row++ {
-		left, right := 0, s.Term.Width()-1
+		left, right := 0, width-1
 		if row == a.Row {
 			left = a.Col
 		}
 		if row == b.Row {
 			right = b.Col
 		}
-		line = line[:0]
-		for x := left; x <= right; x++ {
-			c, ok := s.cellValue(x, row)
-			if !ok {
-				line = append(line, ' ')
-			} else if c.Width > 0 {
-				line = append(line, c.Content...)
-			}
+		lines[row-a.Row] = s.selectedText(row, left, right, &scratch)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s *Session) selectedText(row, left, right int, scratch *strings.Builder) string {
+	if h := s.packedHistory(); h != nil && row >= 0 && row < h.size && left >= 0 {
+		line := h.line(row)
+		right = min(right, line.columns()-1) // Missing columns are trailing spaces.
+		if left > right {
+			return ""
 		}
-		out.Write(bytes.TrimRight(line, " "))
-		if row != b.Row {
-			out.WriteByte('\n')
+		if !line.hasHiddenText {
+			text := line.text[line.byteOffset(left):line.byteOffset(right+1)]
+			return strings.TrimRight(text, " ")
 		}
 	}
-	return out.String()
+	start := scratch.Len()
+	for x := left; x <= right; x++ {
+		c, ok := s.cellValue(x, row)
+		if !ok {
+			scratch.WriteByte(' ')
+		} else if c.Width > 0 {
+			scratch.WriteString(c.Content)
+		}
+	}
+	return strings.TrimRight(scratch.String()[start:], " ")
 }
 
 // Find maps matching UTF-8 byte ranges back to terminal columns, including wide cells.

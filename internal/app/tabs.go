@@ -6,8 +6,8 @@ import (
 	"github.com/diiyw/xiterm/internal/workspace"
 )
 
-const tabStart float32 = 48
 const tabDragThreshold float32 = 5
+const toolbarW float32 = 150
 
 type tabDragState struct {
 	tab             *workspace.Tab
@@ -15,18 +15,30 @@ type tabDragState struct {
 	moving          bool
 }
 
+func (a *App) toolbarWidth() float32 {
+	// Give tabs priority in narrow or crowded windows. The same actions are in the menu.
+	if a.width >= 640 && a.tabAreaWidth()-toolbarW >= float32(len(a.tabs))*76 {
+		return toolbarW
+	}
+	return 0
+}
+
+func (a *App) tabAreaWidth() float32 {
+	return titleBarRight(a.width) - tabStart() - newTabWidth - titleDragWidth
+}
+
 func (a *App) tabWidth() float32 {
-	return min(float32(240), max(float32(40), (a.width-tabStart-44)/float32(max(1, len(a.tabs)))))
+	return min(224, max(0, (a.tabAreaWidth()-a.toolbarWidth())/float32(max(1, len(a.tabs)))))
 }
 
 func (a *App) tabRect(index int) workspace.Rect {
 	w := a.tabWidth()
-	return workspace.Rect{X: tabStart + float32(index)*w, W: w, H: tabsH}
+	return workspace.Rect{X: tabStart() + float32(index)*w, W: w, H: tabsH}
 }
 
 func (a *App) draggedTabRect() workspace.Rect {
 	r := a.tabRect(0)
-	r.X = max(tabStart, min(tabStart+float32(len(a.tabs)-1)*r.W, a.mouseX-a.tabDrag.offsetX))
+	r.X = max(r.X, min(r.X+float32(len(a.tabs)-1)*r.W, a.mouseX-a.tabDrag.offsetX))
 	return r
 }
 
@@ -55,7 +67,10 @@ func (a *App) moveTabDrag(x float32) {
 		return
 	}
 	r := a.draggedTabRect()
-	to := min(len(a.tabs)-1, int((r.X+r.W/2-tabStart)/r.W))
+	if r.W == 0 {
+		return
+	}
+	to := min(len(a.tabs)-1, int((r.X+r.W/2-tabStart())/r.W))
 	if from != to {
 		active := a.tab()
 		if from < to {

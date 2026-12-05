@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"bytes"
+	"slices"
 	"sort"
 )
 
@@ -9,8 +10,13 @@ import (
 // single-character query matching every cell uses O(rows) retained memory.
 // Individual matches are decoded only for navigation and the visible viewport.
 type SearchIndex struct {
-	ends   []int
-	needle []byte
+	ends        []int
+	needle      []byte
+	query       string
+	width       int
+	history     *scrollback
+	historyRows int
+	discarded   uint64
 }
 
 func (index *SearchIndex) Count() int {
@@ -21,7 +27,7 @@ func (index *SearchIndex) Count() int {
 }
 
 func (index *SearchIndex) Clear() {
-	index.ends, index.needle = nil, nil
+	*index = SearchIndex{}
 }
 
 func (s *Session) IndexSearch(index *SearchIndex, query string) {
@@ -29,26 +35,81 @@ func (s *Session) IndexSearch(index *SearchIndex, query string) {
 		index.Clear()
 		return
 	}
-	index.needle = appendLower(index.needle[:0], query)
+	h := s.packedHistory()
+	width := s.Term.Width()
 	rows := s.HistoryLen() + s.Term.Height()
-	if cap(index.ends) < rows || cap(index.ends) > max(1024, rows*4) {
-		index.ends = make([]int, rows)
-	} else {
-		index.ends = index.ends[:rows]
+	kept := 0
+	if cap(index.ends) > max(1024, rows*4) {
+		index.ends = nil
+	} else if h != nil && h == index.history && width == index.width && query == index.query {
+		kept = index.retainHistory(h.discarded - index.discarded)
 	}
-	total := 0
-	for row := range rows {
-		line, _ := s.searchRow(row)
-		for offset := 0; offset < len(line); {
-			i := bytes.Index(line[offset:], index.needle)
-			if i < 0 {
-				break
-			}
-			total++
-			offset += i + len(index.needle)
-		}
+	if query != index.query {
+		index.needle = appendLower(index.needle[:0], query)
+	}
+	index.history, index.width, index.query = h, width, query
+	if h != nil {
+		index.historyRows, index.discarded = h.size, h.discarded
+	} else {
+		index.historyRows, index.discarded = 0, 0
+	}
+	index.ends = index.ends[:kept]
+	total := index.Count()
+	index.ends = slices.Grow(index.ends, rows-kept)[:rows]
+	// A match extending into a packed row's implicit blanks must end in a space.
+	includePadding := index.needle[len(index.needle)-1] == ' '
+	for row := kept; row < rows; row++ {
+		total += bytes.Count(s.searchText(row, includePadding), index.needle)
 		index.ends[row] = total
 	}
+}
+
+// Packed rows are immutable. Shift surviving counts back to row zero and
+// subtract the matches evicted since the last refresh. Live rows are rescanned.
+func (index *SearchIndex) retainHistory(dropped uint64) int {
+	if dropped >= uint64(index.historyRows) {
+		return 0
+	}
+	kept := index.historyRows - int(dropped)
+	if dropped > 0 {
+		removed := index.ends[dropped-1]
+		for row := range kept {
+			index.ends[row] = index.ends[row+int(dropped)] - removed
+		}
+	}
+	return kept
+}
+
+// Indexing packed history only needs text. Match and VisibleInto build the
+// byte-to-column map when they locate or highlight an individual match.
+func (s *Session) searchText(row int, includePadding bool) []byte {
+	h := s.packedHistory()
+	if h == nil || row >= h.size {
+		line, _ := s.searchRow(row)
+		return line
+	}
+	packed := h.line(row)
+	width := s.Term.Width()
+	cols := min(width, packed.columns())
+	line := s.findLine[:0]
+	if packed.cells == nil {
+		line = appendLower(line, packed.text[:cols])
+	} else {
+		var start uint32
+		for _, cell := range packed.cells[:cols] {
+			if cell.width > 0 {
+				line = appendLower(line, packed.text[start:cell.end])
+			}
+			start = cell.end
+		}
+	}
+	if includePadding {
+		for x := cols; x < width; x++ {
+			line = append(line, ' ')
+		}
+	}
+	s.findLine = line
+	return line
 }
 
 func (index *SearchIndex) Match(s *Session, position int) (Match, bool) {

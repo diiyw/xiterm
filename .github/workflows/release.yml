@@ -41,7 +41,7 @@ jobs:
             runner: windows-2022
     env:
       CGO_ENABLED: '1'
-      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      MACOSX_DEPLOYMENT_TARGET: '13.3'
       DOTNET_ROLL_FORWARD: Major
       RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
       # v0.1.5 intentionally ships without running tests. Later releases resume them.

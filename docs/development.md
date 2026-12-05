@@ -99,7 +99,7 @@ make native-test
 
 当前限制：历史按终端行存储，缩放不重排旧行；选择和搜索按物理行工作。尚未实现复杂 emoji / ZWJ 字形塑形和完整终端协议一致性测试。关闭活动面板会结束其会话，没有未结束任务确认流程。
 
-Onix 使用官方发布的 [`v0.1.11`](https://github.com/onix-engine/onix/releases/tag/v0.1.11)，由 Go 下载。`charmbracelet/x/vt v0.1.0` 的补丁随仓库存放在 [`third_party`](../third_party/README.md)，由 `go.mod` 的本地替换固定。PTY 使用 `creack/pty` / `charmbracelet/x/conpty`。依赖版本记录在 `go.mod` / `go.sum`。Nerd Font 许可见 `assets/fonts/LICENSE.txt` 和 `assets/fonts/NERD-FONTS-LICENSE.txt`。
+Onix 使用官方发布的 [`v0.7.0`](https://github.com/onix-engine/onix/releases/tag/v0.7.0)，由 Go 下载。`charmbracelet/x/vt v0.1.0` 的补丁随仓库存放在 [`third_party`](../third_party/README.md)，由 `go.mod` 的本地替换固定。PTY 使用 `creack/pty` / `charmbracelet/x/conpty`。依赖版本记录在 `go.mod` / `go.sum`。Nerd Font 许可见 `assets/fonts/LICENSE.txt` 和 `assets/fonts/NERD-FONTS-LICENSE.txt`。
 
 ## Tag 自动打包
 
@@ -124,7 +124,7 @@ git push origin "$XITERM_VERSION"
 工作流仅使用内置 `GITHUB_TOKEN` 发布 Release，不需要额外发布密钥。tag 使用三段数字版本，受 Windows MSI 版本字段限制，最大为 `255.255.65535`。预发布后缀暂不接受，避免 MSI 升级版本顺序不明确。
 
 - **Linux**：tar 包包含程序、桌面入口、PNG 图标和依赖许可。解压后可直接运行 `bin/xiterm`；如需系统集成，将 `bin/` 和 `share/` 内容安装到 `~/.local/` 或 `/usr/local/`。运行环境需要 X11 / Wayland 和 OpenGL 系统库。
-- **macOS**：DMG 内含 `XiTerm.app` 和指向 Applications 的快捷方式。`.app` 包含 ICNS 图标和版本信息，最低 macOS 13；可拖入 Applications 安装。当前使用 ad-hoc 签名，尚未使用 Apple Developer ID 签名或 Apple 公证。
+- **macOS**：DMG 内含 `XiTerm.app` 和指向 Applications 的快捷方式。`.app` 包含 ICNS 图标和版本信息，最低 macOS 13.3；可拖入 Applications 安装。当前使用 ad-hoc 签名，尚未使用 Apple Developer ID 签名或 Apple 公证。
 - **Windows**：MSI 按计算机安装至 Program Files，添加开始菜单入口和卸载入口，固定 UpgradeCode 支持新版本升级。安装需要管理员权限；配置保存在用户 AppData，升级与卸载不会删除用户配置。EXE 和安装 / 卸载入口使用提供的图标，GCC 运行库静态链接。MSI / EXE 当前没有 Authenticode 签名。
 
 本地打包需要在目标操作系统执行（macOS 使用 `codesign` / `hdiutil`，Windows 使用 WiX **4.0.6** 和 `go-winres` **0.3.3**）：

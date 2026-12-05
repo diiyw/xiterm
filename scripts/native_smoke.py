@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix="xiterm-smoke-") as temp:
             "old = termios.tcgetattr(0)\n"
             "try:\n"
             "    tty.setraw(0)\n"
-            "    os.write(1, b'\\x1b[?1049h\\x1b[?1h')\n"
+            "    os.write(1, b'\\x1b[?1049h\\x1b[?1hubuntu\\x1b[1D\\x1b[2 q')\n"
             f"    pathlib.Path({str(raw_ready)!r}).touch()\n"
             "    data = b''\n"
             "    while len(data) < 14:\n"
@@ -244,6 +244,15 @@ with tempfile.TemporaryDirectory(prefix="xiterm-smoke-") as temp:
         )
         type_text(f"python3 {recorder}")
         wait_for(raw_ready.exists, "Raw navigation recorder did not start")
+        # Vim's normal-mode End puts the cursor on the last character of ubuntu.
+        # Check the entire last cell is highlighted and the u is still legible.
+        def last_character_highlighted():
+            row = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).crop((12, 50, 75, 72))
+            cell = row.crop((45, 0, 54, 22))
+            fill = cell.getpixel((0, 0))
+            return (fill == cell.getpixel((8, 21)) and fill != row.getpixel((54, 0))
+                    and len(cell.getcolors()) > 1)
+        wait_for(last_character_highlighted, "Block cursor did not highlight the last u")
         for sym in (0xFF50, 0xFF57, 0xFF55, 0xFF56):
             press(sym)
         wait_for(raw_result.exists, "Full-screen navigation did not reach the PTY")
@@ -331,8 +340,8 @@ with tempfile.TemporaryDirectory(prefix="xiterm-smoke-") as temp:
         assert history_pixels() != live_pixels, "Shift+Home did not reach history"
         key(0xFFE1)
         press(0xFF57)  # Shift+End
-        key(0xFFE1, False)
         assert history_pixels() == live_pixels, "Shift+End did not return to live output"
+        key(0xFFE1, False)
         # stty reads the actual PTY dimensions, not the rendered scene size.
         def terminal_size(name, width, height):
             x11.XResizeWindow(display, windows[-1], width, height)
@@ -355,15 +364,16 @@ with tempfile.TemporaryDirectory(prefix="xiterm-smoke-") as temp:
             for _ in range(8):
                 press(0xFF54)
             press(0xFF0D)
+        font_down, font_up = (745, 407), (831, 407)  # Preferences stepper at 1200 × 780.
         open_preferences()
         for _ in range(3):
-            click(879, 211)  # Preferences font size +.
-            click(829, 211)  # Preferences font size -.
-        click(879, 211)
+            click(*font_up)  # Preferences font size +.
+            click(*font_down)  # Preferences font size -.
+        click(*font_up)
         press(0xFF1B)
         zoomed = terminal_size("zoomed-size", 1200, 780)
         open_preferences()
-        click(829, 211)
+        click(*font_down)
         press(0xFF1B)
         reset = terminal_size("font-reset-size", 1200, 780)
         assert zoomed[0] < reset[0] and zoomed[1] < reset[1], (zoomed, reset)
@@ -386,7 +396,7 @@ with tempfile.TemporaryDirectory(prefix="xiterm-smoke-") as temp:
             wait_for(result.exists, "Number shortcut failed after drag")
             assert result.read_text() == identity, f"Wrong shell in reordered slot {index}"
         drag_tab(100, 580)  # first, second, third
-        click(750, 20)  # Close third at its new position.
+        click(658, 20)  # Close third at its new position.
         wait_for(lambda: len(children(process.pid)) == 2, "Reordered close button did not reap its shell")
         result = temp / "drag-close"
         type_text(f'printf "$XITERM_TAB" > {result}')
@@ -438,11 +448,11 @@ with tempfile.TemporaryDirectory(prefix="xiterm-smoke-") as temp:
             assert colors == allowed, f"Grid background seams at font {font_size}: {colors - allowed}"
         check_grid_backgrounds(15)
         open_preferences(800, 500)
-        click(879, 211)  # Font size 16: fractional cell advance.
+        click(*font_up)  # Font size 16: fractional cell advance.
         press(0xFF1B)
         check_grid_backgrounds(16)
         open_preferences(800, 500)
-        click(829, 211)
+        click(*font_down)
         press(0xFF1B)
         type_text(r"printf '\033[2J\033[H\033[?25h'")
         type_text("printf 'independent shell session\\n'; stty size")

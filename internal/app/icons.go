@@ -44,12 +44,24 @@ func (a *App) drawIcon(name string, r workspace.Rect, color graphics.ColorRGBA) 
 	}
 }
 
-func (a *App) addIconButton(name string, r workspace.Rect, action buttonAction, value int) {
+func (a *App) buttonHover(r workspace.Rect, action buttonAction, value int) bool {
 	a.buttons = append(a.buttons, button{rect: r, action: action, value: value})
-	color := muted
-	if r.Contains(a.mouseX, a.mouseY) {
-		a.paint.rect(r, surface)
-		color = foreground
+	a.hoverRects = append(a.hoverRects, r)
+	return r.Contains(a.mouseX, a.mouseY)
+}
+
+func (a *App) addIconButton(name string, r workspace.Rect, action buttonAction, value int) {
+	a.iconButton(name, r, action, value, muted, chrome, foreground)
+}
+
+func (a *App) barButton(name string, r workspace.Rect, action buttonAction, value int) {
+	a.iconButton(name, r, action, value, a.theme.muted, a.theme.border, a.theme.foreground)
+}
+
+func (a *App) iconButton(name string, r workspace.Rect, action buttonAction, value int, color, hover, ink graphics.ColorRGBA) {
+	if a.buttonHover(r, action, value) {
+		a.paint.rounded(r, 5, hover, border, 0)
+		color = ink
 	}
 	a.drawIcon(name, workspace.Rect{X: r.X + (r.W-16)/2, Y: r.Y + (r.H-16)/2, W: 16, H: 16}, color)
 }

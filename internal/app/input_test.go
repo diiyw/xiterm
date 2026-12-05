@@ -11,6 +11,7 @@ import (
 
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
+	"github.com/diiyw/xiterm/internal/config"
 	"github.com/diiyw/xiterm/internal/terminal"
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/input"
@@ -120,6 +121,25 @@ func TestMenuEnterWorksWithoutTextInput(t *testing.T) {
 	a.keydown(input.KeyEnter)
 	if a.menu || a.overlay != "settings" {
 		t.Fatalf("Enter did not activate Settings: menu=%v overlay=%q", a.menu, a.overlay)
+	}
+}
+
+func TestThemeCyclePersistsAcrossRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "config.json")
+	for _, want := range []string{"dark", "solarized", "light"} {
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{cfg: cfg, configPath: path}
+		a.activateButton(actionThemeCycle, 0)
+		saved, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Theme != want {
+			t.Fatalf("saved theme = %q, want %q", saved.Theme, want)
+		}
 	}
 }
 

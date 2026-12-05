@@ -1,24 +1,33 @@
-<img src="assets/icons/xiterm.png" alt="XiTerm Logo" width="104" height="104">
+<img src="assets/icons/xiterm.png" alt="" width="80" height="80">
 
 # XiTerm
 
-XiTerm 是一款适用于 **macOS、Linux 和 Windows** 的原生桌面终端模拟器。用标签页和可调整大小的分屏并排运行本地 Shell、SSH 会话和终端应用，随时搜索历史输出。
+用标签页切换项目和 SSH 会话，分屏并排运行命令、查看日志。XiTerm 是一款适用于 **macOS、Linux 和 Windows** 的原生桌面终端，支持 GPU 加速和历史输出搜索。
 
-XiTerm is a native, GPU-accelerated terminal emulator for macOS, Linux, and Windows, with tabs, split panes, scrollback search, shell profiles, and ZMODEM file transfers on Linux and macOS. It is built in Go with Onix.
+XiTerm is a native terminal for macOS, Linux, and Windows with tabs, split panes, and scrollback search.
 
-**[下载最新版](https://github.com/diiyw/xiterm/releases/latest)** · [快捷键](#快捷键) · [配置](#配置) · [从源码构建](docs/development.md#从源码构建)
+**[下载 XiTerm 最新版 / Download](https://github.com/diiyw/xiterm/releases/latest)** · [安装指南](#下载与安装) · [快速上手](#快速上手) · [快捷键](#快捷键)
+
+![XiTerm 在 Linux 上的实际界面。左侧显示 Git 提交，右侧高亮示例日志中的 WARN，顶部可切换标签页。](docs/screenshot.png)
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/diiyw/xiterm/releases/latest) 下载适合当前系统的文件。每个安装包均附带 SHA-256 校验文件。
+在最新版的 **Assets** 列表中选择与你的系统和处理器匹配的文件。每个安装包都附带 `.sha256` 校验文件。[打开下载页](https://github.com/diiyw/xiterm/releases/latest)
 
-| 平台 | 下载和启动 |
-| --- | --- |
-| macOS 13+ | Apple Silicon 下载 `macos-arm64.dmg`，Intel 下载 `macos-amd64.dmg`。打开 DMG，将 **XiTerm.app** 拖入「应用程序」。安装包使用临时签名（ad-hoc），尚未经过 Apple 公证。 |
-| Linux x86-64 | 下载 `linux-amd64.tar.gz`，解压后运行 `bin/xiterm`。也可将解压后的 `bin/` 和 `share/` 安装到 `~/.local/`。运行需要图形桌面和 OpenGL 系统库。 |
-| Windows 10 1809+ / Windows 11 x64 | 下载 `windows-amd64.msi`，使用管理员权限安装，然后从「开始」菜单启动 **XiTerm**。MSI 和 EXE 当前未签名。 |
+| 平台 | 文件名后缀 | 安装和启动 |
+| --- | --- | --- |
+| macOS 13.3+ · Apple Silicon | `macos-arm64.dmg` | 打开 DMG，将 **XiTerm.app** 拖入「应用程序」。 |
+| macOS 13.3+ · Intel | `macos-amd64.dmg` | 打开 DMG，将 **XiTerm.app** 拖入「应用程序」。 |
+| Linux x86-64 | `linux-amd64.tar.gz` | 解压后运行 `./bin/xiterm`。需要图形桌面和 OpenGL 系统库。 |
+| Windows 10 1809+ / Windows 11 x64 | `windows-amd64.msi` | 使用管理员权限运行 MSI，然后从「开始」菜单启动 **XiTerm**。 |
 
-首次启动直接打开本地 Shell。macOS 和 Linux 使用 `$SHELL`（未设置时使用 `/bin/sh`），Windows 使用 `COMSPEC`（通常是 `cmd.exe`）。
+macOS 安装包使用临时签名（ad-hoc），尚未经过 Apple 公证。Windows 安装包和程序当前未签名。Linux 若要集成到桌面菜单，可将解压后的 `bin/` 和 `share/` 安装到 `~/.local/`。
+
+## 快速上手
+
+1. 启动 XiTerm 就会进入本地 Shell，可以直接运行平常使用的命令。
+2. 按 `Ctrl+Shift+D`（macOS `Cmd+D`）左右分屏，一边启动服务，一边查看日志。按 `Ctrl+Shift+T`（macOS `Cmd+T`）为另一个项目打开标签页。
+3. 按 `Ctrl+Shift+F`（macOS `Cmd+F`）搜索当前面板的历史输出，按 `Enter` 跳到下一处匹配。
 
 ## 主要功能
 
@@ -71,6 +80,8 @@ brew install lrzsz
 
 打开 **Settings** 并保存即可生成配置文件。可以直接编辑 JSON，重启后生效。也可运行 `xiterm -print-default-config` 查看默认设置，或用 `xiterm -config /path/to/config.json` 指定文件。
 
+默认 Profile 在 macOS 和 Linux 使用 `$SHELL`，未设置时使用 `/bin/sh`。Windows 使用 `COMSPEC`，未设置时使用 `cmd.exe`。
+
 | 平台 | 默认配置路径 |
 | --- | --- |
 | macOS | `~/Library/Application Support/xiterm/config.json` |
@@ -100,4 +111,4 @@ brew install lrzsz
 
 ## 开发
 
-源码构建、测试、打包和图标生成方法见 [开发指南](docs/development.md)。终端历史、渲染和内存使用的实现细节见 [内存优化记录](docs/memory-optimization.md)。
+XiTerm 使用 Go 和 Onix 构建。源码构建、测试、打包和图标生成方法见 [开发指南](docs/development.md#从源码构建)。终端历史、渲染和内存使用的实现细节见 [内存优化记录](docs/memory-optimization.md)。
