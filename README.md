@@ -111,4 +111,4 @@ brew install lrzsz
 
 ## 开发
 
-XiTerm 使用 Go 和 Onix 构建。源码构建、测试、打包和图标生成方法见 [开发指南](docs/development.md#从源码构建)。终端历史、渲染和内存使用的实现细节见 [内存优化记录](docs/memory-optimization.md)。
+XiTerm 使用 Go 和 [Onix](https://github.com/onix-engine/onix) 构建。源码构建、测试、打包和图标生成方法见 [开发指南](docs/development.md#从源码构建)。终端历史、渲染和内存使用的实现细节见 [内存优化记录](docs/memory-optimization.md)。
