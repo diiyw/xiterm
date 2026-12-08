@@ -2,6 +2,8 @@
 
 # XiTerm
 
+**基于 [Onix](https://github.com/onix-engine/onix) 构建**
+
 用标签页切换项目和 SSH 会话，分屏并排运行命令、查看日志。XiTerm 是一款适用于 **macOS、Linux 和 Windows** 的原生桌面终端，支持 GPU 加速和历史输出搜索。
 
 XiTerm is a native terminal for macOS, Linux, and Windows with tabs, split panes, and scrollback search.
