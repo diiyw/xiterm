@@ -99,7 +99,7 @@ make native-test
 
 当前限制：历史按终端行存储，缩放不重排旧行；选择和搜索按物理行工作。尚未实现复杂 emoji / ZWJ 字形塑形和完整终端协议一致性测试。关闭活动面板会结束其会话，没有未结束任务确认流程。
 
-Onix 使用官方发布的 [`v0.7.0`](https://github.com/onix-engine/onix/releases/tag/v0.7.0)，由 Go 下载。`charmbracelet/x/vt v0.1.0` 的补丁随仓库存放在 [`third_party`](../third_party/README.md)，由 `go.mod` 的本地替换固定。PTY 使用 `creack/pty` / `charmbracelet/x/conpty`。依赖版本记录在 `go.mod` / `go.sum`。Nerd Font 许可见 `assets/fonts/LICENSE.txt` 和 `assets/fonts/NERD-FONTS-LICENSE.txt`。
+Onix 使用官方发布的 [`v0.10.1`](https://github.com/onix-engine/onix/releases/tag/v0.10.1)，由 Go 下载。`charmbracelet/x/vt v0.1.0` 的补丁随仓库存放在 [`third_party`](../third_party/README.md)，由 `go.mod` 的本地替换固定。PTY 使用 `creack/pty` / `charmbracelet/x/conpty`。依赖版本记录在 `go.mod` / `go.sum`。Nerd Font 许可见 `assets/fonts/LICENSE.txt` 和 `assets/fonts/NERD-FONTS-LICENSE.txt`。
 
 ## Tag 自动打包
 
