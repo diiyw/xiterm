@@ -8,6 +8,7 @@ import (
 	"github.com/diiyw/xiterm/assets"
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/graphics"
+	"github.com/onix-engine/onix/mgl32"
 	"github.com/onix-engine/onix/render"
 	"github.com/onix-engine/onix/text"
 )
@@ -66,10 +67,11 @@ func (p *painter) rect(r workspace.Rect, c graphics.ColorRGBA) {
 		return
 	}
 	p.canvas.BindTexture(p.solid)
-	p.canvas.DrawTintedAffine([6]float32{w, 0, x, 0, h, y}, [6]float32{1, 0, 0, 0, 1, 0}, c, 1)
+	p.canvas.DrawTintedAffine([6]float32{w, 0, x, 0, h, y}, [6]float32{1, 0, 0, 0, 1, 0}, c, 1, [4][4]float32{})
 }
 func (p *painter) rounded(r workspace.Rect, radius float32, fill, stroke graphics.ColorRGBA, strokeWidth float32) {
-	p.canvas.DrawShapeAffine([6]float32{r.W, 0, r.X, 0, r.H, r.Y}, [6]float32{1, 0, 0, 0, 1, 0}, r.W, r.H, render.ShapeRoundedRect, fill, stroke, radius, strokeWidth, 1)
+	model := mgl32.Translate3D(r.X, r.Y, 0).Mul4(mgl32.Scale3D(r.W, r.H, 1))
+	p.canvas.DrawShapeMatrices(model, mgl32.Ident3(), r.W, r.H, render.ShapeRoundedRect, fill, stroke, radius, strokeWidth, 1)
 }
 
 func (p *painter) panel(r workspace.Rect) {
@@ -188,7 +190,9 @@ func (p *painter) glyph(cache *text.GlyphCache, g text.Glyph, x, baseline float3
 	}
 	cache.FlushUploads()
 	p.canvas.BindTexture(atlas)
-	p.canvas.DrawTintedAffine([6]float32{float32(g.Width), 0, p.snap(x + g.OffsetX), 0, float32(g.Height), p.snap(baseline + g.OffsetY)}, [6]float32{float32(g.Width) / float32(atlas.Width), 0, float32(g.X) / float32(atlas.Width), 0, float32(g.Height) / float32(atlas.Height), float32(g.Y) / float32(atlas.Height)}, c, 1)
+	model := [6]float32{float32(g.Width), 0, p.snap(x + g.OffsetX), 0, float32(g.Height), p.snap(baseline + g.OffsetY)}
+	uv := [6]float32{float32(g.Width) / float32(atlas.Width), 0, float32(g.X) / float32(atlas.Width), 0, float32(g.Height) / float32(atlas.Height), float32(g.Y) / float32(atlas.Height)}
+	p.canvas.DrawTintedAffine(model, uv, c, 1, [4][4]float32{})
 	g.KeepAlive(p.canvas)
 }
 func (p *painter) cell(c *uv.Cell, x, y float32, fg, bg graphics.ColorRGBA) {

@@ -17,7 +17,6 @@ import (
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/graphics"
 	"github.com/onix-engine/onix/input"
-	"github.com/onix-engine/onix/render"
 	"github.com/onix-engine/onix/text"
 	"github.com/onix-engine/onix/window"
 	iconpng "github.com/onix-engine/onix/window/codec/png"
@@ -119,7 +118,7 @@ func Run(opts Options) error {
 	a.setTheme(a.cfg.Theme)
 	a.win = window.NewContext(a.cfg.Width, a.cfg.Height, "XiTerm", windowOptions())
 	defer a.win.Destroy()
-	a.trimRenderBuffers = render.ActiveDevice().TrimIdleBuffers
+	a.trimRenderBuffers = a.win.Device.TrimIdleBuffers
 	a.historyBudget = terminal.NewHistoryBudget(64 << 20)
 	a.paint.solid = graphics.CreateTextureByColor(graphics.White)
 	defer a.paint.solid.Dispose()

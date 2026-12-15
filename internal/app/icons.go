@@ -9,6 +9,10 @@ import (
 	svgcodec "github.com/onix-engine/onix/graphics/codec/svg"
 )
 
+type iconRasterScale struct{}
+
+func (iconRasterScale) SVGTextureRasterScale(_, _ int) int { return 3 }
+
 func (a *App) loadIcons() error {
 	a.icons = make(map[string]*graphics.Texture)
 	entries, err := assets.UIIcons.ReadDir("icons/ui")
@@ -21,7 +25,7 @@ func (a *App) loadIcons() error {
 			a.disposeIcons()
 			return err
 		}
-		texture, err := svgcodec.DecodeAtScale(data, 3, graphics.TextureOptions{Mipmap: true, Usage: graphics.ResourceUsageDefault})
+		texture, err := svgcodec.DecodeScaled[iconRasterScale](data, graphics.TextureOptions{Usage: graphics.ResourceUsageDefault})
 		if err != nil {
 			a.disposeIcons()
 			return fmt.Errorf("load icon %s: %w", entry.Name(), err)
@@ -40,7 +44,7 @@ func (a *App) disposeIcons() {
 func (a *App) drawIcon(name string, r workspace.Rect, color graphics.ColorRGBA) {
 	if texture := a.icons[name]; texture != nil {
 		a.paint.canvas.BindTexture(texture)
-		a.paint.canvas.DrawTintedAffine([6]float32{r.W, 0, r.X, 0, r.H, r.Y}, [6]float32{1, 0, 0, 0, 1, 0}, color, 1)
+		a.paint.canvas.DrawTintedAffine([6]float32{r.W, 0, r.X, 0, r.H, r.Y}, [6]float32{1, 0, 0, 0, 1, 0}, color, 1, [4][4]float32{})
 	}
 }
 
