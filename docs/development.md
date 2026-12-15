@@ -11,11 +11,14 @@ sudo apt install build-essential pkg-config libx11-dev libxext-dev libxrender-de
 make run
 ```
 
-macOS 需要 Xcode Command Line Tools。
+macOS 需要 Xcode Command Line Tools。Apple Silicon 使用 Metal 3，Intel 使用 OpenGL 4.1。
 
 ```sh
 xcode-select --install
+# Apple Silicon
 make run
+# Intel
+GOFLAGS=-tags=onix_opengl make run
 ```
 
 使用以下命令构建并运行独立二进制。
@@ -124,7 +127,7 @@ git push origin "$XITERM_VERSION"
 工作流仅使用内置 `GITHUB_TOKEN` 发布 Release，不需要额外发布密钥。tag 使用三段数字版本，受 Windows MSI 版本字段限制，最大为 `255.255.65535`。预发布后缀暂不接受，避免 MSI 升级版本顺序不明确。
 
 - **Linux**：tar 包包含程序、桌面入口、PNG 图标和依赖许可。解压后可直接运行 `bin/xiterm`；如需系统集成，将 `bin/` 和 `share/` 内容安装到 `~/.local/` 或 `/usr/local/`。运行环境需要 X11 / Wayland 和 OpenGL 系统库。
-- **macOS**：DMG 内含 `XiTerm.app` 和指向 Applications 的快捷方式。`.app` 包含 ICNS 图标和版本信息，最低 macOS 13.3；可拖入 Applications 安装。当前使用 ad-hoc 签名，尚未使用 Apple Developer ID 签名或 Apple 公证。
+- **macOS**：DMG 内含 `XiTerm.app` 和指向 Applications 的快捷方式。`.app` 包含 ICNS 图标和版本信息，最低 macOS 13.3，可拖入 Applications 安装。Apple Silicon 版使用 Metal 3，Intel 版使用 OpenGL 4.1。安装包使用 ad-hoc 签名，尚未使用 Apple Developer ID 签名或 Apple 公证。
 - **Windows**：MSI 按计算机安装至 Program Files，添加开始菜单入口和卸载入口，固定 UpgradeCode 支持新版本升级。安装需要管理员权限；配置保存在用户 AppData，升级与卸载不会删除用户配置。EXE 和安装 / 卸载入口使用提供的图标，GCC 运行库静态链接。MSI / EXE 当前没有 Authenticode 签名。
 
 本地打包需要在目标操作系统执行（macOS 使用 `codesign` / `hdiutil`，Windows 使用 WiX **4.0.6** 和 `go-winres` **0.3.3**）：

@@ -41,6 +41,7 @@ jobs:
             runner: windows-2022
     env:
       CGO_ENABLED: '1'
+      GOFLAGS: ${{ matrix.platform == 'macos' && matrix.arch == 'amd64' && '-tags=onix_opengl' || '' }}
       MACOSX_DEPLOYMENT_TARGET: '13.3'
       DOTNET_ROLL_FORWARD: Major
       RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
@@ -118,8 +119,18 @@ jobs:
         if: env.RUN_TESTS == 'true'
         run: go test github.com/onix-engine/onix/font -run 'TestWindowsDefaultFontUsesActiveUIFont|TestAppleLoadsCoreTextSystemFontAndCollectionFace|TestLinuxDefaultFontUsesFontconfigSansSerif' -v
       - name: Verify Metal frame buffers and idle retirement
-        if: runner.os == 'macOS' && env.RUN_TESTS == 'true'
-        run: go test github.com/onix-engine/onix/render -run '^TestMetalMemoryLifecycle$' -count=1 -v
+        if: matrix.platform == 'macos' && matrix.arch == 'arm64' && env.RUN_TESTS == 'true'
+        run: |
+          supports_metal=$(xcrun swift -e '
+            import Metal
+            let device = MTLCreateSystemDefaultDevice()
+            print(device?.supportsFamily(.metal3) == true && device?.argumentBuffersSupport == .tier2)
+          ')
+          if [[ "$supports_metal" == false ]]; then
+            echo '::notice::Metal lifecycle test requires Metal 3 with Tier 2 argument buffers.'
+            exit 0
+          fi
+          go test github.com/onix-engine/onix/render -run '^TestMetalMemoryLifecycle$' -count=1 -v
       - name: Build native installer
         run: python scripts/package.py --tag "$RELEASE_TAG"
       - name: Test packaged Linux executable

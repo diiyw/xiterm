@@ -56,7 +56,7 @@ def copy_notices(target):
                 shutil.copy2(source, target / name)
 
 
-def build_binary(version, target, windows=False):
+def build_binary(version, target, windows=False, tags=None):
     target.parent.mkdir(parents=True, exist_ok=True)
     flags = f"-s -w -X main.version={version}"
     if windows:
@@ -64,7 +64,10 @@ def build_binary(version, target, windows=False):
         run("go-winres", "make", "--in", ROOT / "packaging/windows/winres.json",
             "--out", ROOT / "cmd/xiterm/rsrc", "--arch", "amd64",
             "--file-version", version + ".0", "--product-version", version + ".0")
-    run("go", "build", "-trimpath", "-ldflags", flags, "-o", target, "./cmd/xiterm")
+    args = ["go", "build", "-trimpath", "-ldflags", flags, "-o", target]
+    if tags:
+        args.extend(["-tags", tags])
+    run(*args, "./cmd/xiterm")
 
 
 def linux_package(version, arch):
@@ -92,7 +95,8 @@ def macos_package(version, arch):
         contents = app / "Contents"
         resources = contents / "Resources"
         resources.mkdir(parents=True)
-        build_binary(version, contents / "MacOS/xiterm")
+        tags = "onix_opengl" if arch == "amd64" else None
+        build_binary(version, contents / "MacOS/xiterm", tags=tags)
         shutil.copy2(ROOT / "assets/icons/xiterm.icns", resources / "xiterm.icns")
         copy_notices(resources / "Notices")
         with (ROOT / "packaging/macos/Info.plist").open("rb") as f:
