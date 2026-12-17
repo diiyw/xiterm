@@ -62,19 +62,19 @@ var windowButtons = [...]struct {
 
 func windowOptions() window.Options {
 	options := window.DefaultOptions()
-	options.Decorations = window.DecorationNone
+	// AppKit lays out the window buttons in XiTerm's transparent macOS title bar.
+	if runtime.GOOS != "darwin" {
+		options.Decorations = window.DecorationNone
+	}
 	if runtime.GOOS == "linux" {
 		options.Border = false
-	}
-	if runtime.GOOS == "darwin" {
-		options.TitleBarHeight = float64(tabsH)
 	}
 	return options
 }
 
 func tabStart() float32 {
 	if runtime.GOOS == "darwin" {
-		// The native traffic lights extend to x=82 in the full-size content view.
+		// Leave room for AppKit's window buttons.
 		return 90
 	}
 	return titleBarInset

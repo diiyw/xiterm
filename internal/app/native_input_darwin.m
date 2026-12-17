@@ -1,6 +1,21 @@
 #import <Cocoa/Cocoa.h>
 #include <stdint.h>
 
+void xiterm_configure_title_bar(uintptr_t handle) {
+    @autoreleasepool {
+        NSWindow *window = (NSWindow *)handle;
+        NSSize contentSize = window.contentView.bounds.size;
+        // Keep AppKit in charge of the window button layout while XiTerm draws
+        // the tab bar underneath the transparent title bar.
+        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
+        window.titleVisibility = NSWindowTitleHidden;
+        window.titlebarAppearsTransparent = YES;
+        window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        [window setContentSize:contentSize];
+        [window center];
+    }
+}
+
 static id xitermKeyMonitor;
 static NSMutableArray<NSArray<NSNumber *> *> *xitermModifierSnapshots;
 static NSMutableArray<id> *xitermInputObservers;

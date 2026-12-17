@@ -4,6 +4,7 @@ package app
 #cgo CFLAGS: -fblocks
 #cgo LDFLAGS: -framework Cocoa
 #include <stdint.h>
+void xiterm_configure_title_bar(uintptr_t window);
 void xiterm_install_key_modifiers(uintptr_t window);
 int xiterm_next_key_modifiers(int key);
 int xiterm_take_window_moved(void);
@@ -15,6 +16,10 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/onix-engine/onix/input"
 )
+
+func (a *App) configureNativeTitleBar() {
+	C.xiterm_configure_title_bar(C.uintptr_t(a.win.NativeHandle()))
+}
 
 func (a *App) installNativeInput() func() {
 	C.xiterm_install_key_modifiers(C.uintptr_t(a.win.NativeHandle()))

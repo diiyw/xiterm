@@ -118,6 +118,7 @@ func Run(opts Options) error {
 	a.setTheme(a.cfg.Theme)
 	a.win = window.NewContext(a.cfg.Width, a.cfg.Height, "XiTerm", windowOptions())
 	defer a.win.Destroy()
+	a.configureNativeTitleBar()
 	a.trimRenderBuffers = a.win.Device.TrimIdleBuffers
 	a.historyBudget = terminal.NewHistoryBudget(64 << 20)
 	a.paint.solid = graphics.CreateTextureByColor(graphics.White)
