@@ -11,6 +11,9 @@ type Screen struct {
 	cb *Callbacks
 	// The buffer of the screen.
 	buf *uv.RenderBuffer
+	// wrapWidth[y] is the width of the preceding row when output
+	// automatically continued on row y. Zero denotes a fresh line.
+	wrapWidth []int
 	// A shrink can leave discarded rows and cells in the backing arrays.
 	trimPending bool
 	// The cur of the screen.
@@ -25,6 +28,7 @@ type Screen struct {
 func NewScreen(w, h int) *Screen {
 	s := Screen{
 		buf:        uv.NewRenderBuffer(w, h),
+		wrapWidth:  make([]int, h),
 		scrollback: NewScrollback(DefaultScrollbackSize),
 	}
 	s.scroll = s.buf.Bounds()
@@ -36,6 +40,7 @@ func NewScreen(w, h int) *Screen {
 // cursor styles, and resets the scroll region.
 func (s *Screen) Reset() {
 	s.buf.Clear()
+	clear(s.wrapWidth)
 	s.cur = Cursor{}
 	s.saved = Cursor{}
 	s.scroll = s.buf.Bounds()
@@ -65,6 +70,24 @@ func (s *Screen) CellAt(x int, y int) *uv.Cell {
 // SetCell sets the cell at the given x, y position.
 func (s *Screen) SetCell(x, y int, c *uv.Cell) {
 	s.buf.SetCell(x, y, c)
+	width := 1
+	if c != nil {
+		width = max(1, c.Width)
+	}
+	s.breakWraps(y, x, x+width)
+}
+
+// Replacing either edge of a wrapped line breaks its connection.
+func (s *Screen) breakWraps(y, left, right int) {
+	if y < 0 || y >= len(s.wrapWidth) {
+		return
+	}
+	if left == 0 {
+		s.wrapWidth[y] = 0
+	}
+	if y+1 < len(s.wrapWidth) && s.wrapWidth[y+1] != 0 && right >= s.wrapWidth[y+1] {
+		s.wrapWidth[y+1] = 0
+	}
 }
 
 // Height returns the height of the screen.
@@ -74,6 +97,16 @@ func (s *Screen) Height() int {
 
 // Resize resizes the screen.
 func (s *Screen) Resize(width int, height int) {
+	if height != len(s.wrapWidth) {
+		wraps := make([]int, height)
+		copy(wraps, s.wrapWidth)
+		s.wrapWidth = wraps
+	}
+	for y, w := range s.wrapWidth {
+		if w > width {
+			s.wrapWidth[y] = 0
+		}
+	}
 	if s.buf == nil {
 		s.buf = uv.NewRenderBuffer(width, height)
 	} else {
@@ -128,7 +161,7 @@ func (s *Screen) ClearWithScrollback() {
 		for y := 0; y < s.buf.Height(); y++ {
 			line := s.buf.Line(y)
 			if line != nil && !s.isLineEmpty(line) {
-				s.scrollback.Push(line)
+				s.scrollback.push(line, s.wrapWidth[y])
 			}
 		}
 	}
@@ -147,8 +180,7 @@ func (s *Screen) isLineEmpty(line uv.Line) bool {
 
 // ClearArea clears the given area.
 func (s *Screen) ClearArea(area uv.Rectangle) {
-	s.buf.ClearArea(area)
-	s.touchArea(area)
+	s.FillArea(nil, area)
 }
 
 // Fill fills the screen or part of it.
@@ -159,6 +191,9 @@ func (s *Screen) Fill(c *uv.Cell) {
 // FillArea fills the given area with the given cell.
 func (s *Screen) FillArea(c *uv.Cell, area uv.Rectangle) {
 	s.buf.FillArea(c, area)
+	for y := max(0, area.Min.Y); y < min(len(s.wrapWidth), area.Max.Y); y++ {
+		s.breakWraps(y, area.Min.X, area.Max.X)
+	}
 	s.touchArea(area)
 }
 
@@ -309,6 +344,7 @@ func (s *Screen) InsertCell(n int) {
 
 	x, y := s.cur.X, s.cur.Y
 	s.buf.InsertCellArea(x, y, n, s.blankCell(), s.scroll)
+	s.breakWraps(y, x, s.scroll.Max.X)
 }
 
 // DeleteCell deletes n cells at the cursor position moving cells to the left.
@@ -320,6 +356,7 @@ func (s *Screen) DeleteCell(n int) {
 
 	x, y := s.cur.X, s.cur.Y
 	s.buf.DeleteCellArea(x, y, n, s.blankCell(), s.scroll)
+	s.breakWraps(y, x, s.scroll.Max.X)
 }
 
 // ScrollUp scrolls the content up n lines within the given region. Lines
@@ -360,6 +397,17 @@ func (s *Screen) InsertLine(n int) bool {
 	}
 
 	s.buf.InsertLineArea(y, n, s.blankCell(), s.scroll)
+	wraps := s.wrapWidth[y:s.scroll.Max.Y]
+	n = min(n, len(wraps))
+	if s.scroll.Min.X == 0 && s.scroll.Max.X == s.Width() {
+		copy(wraps[n:], wraps)
+		clear(wraps[:min(n+1, len(wraps))])
+	} else {
+		clear(wraps)
+	}
+	if s.scroll.Max.Y < s.Height() {
+		s.wrapWidth[s.scroll.Max.Y] = 0
+	}
 
 	return true
 }
@@ -386,13 +434,25 @@ func (s *Screen) DeleteLine(n int) bool {
 
 	if scroll.Min.X != 0 || scroll.Max.X != s.buf.Width() {
 		s.buf.DeleteLineArea(y, n, s.blankCell(), scroll)
+		clear(s.wrapWidth[y:min(scroll.Max.Y+1, s.Height())])
 		return true
 	}
 
 	rows := s.buf.Lines[y:scroll.Max.Y]
+	wraps := s.wrapWidth[y:scroll.Max.Y]
 	n = min(n, len(rows))
 	if s.scrollback != nil && y == scroll.Min.Y {
-		s.scrollback.PushN(s.buf, y, n)
+		for i := range n {
+			s.scrollback.push(rows[i], wraps[i])
+		}
+	}
+	copy(wraps, wraps[n:])
+	clear(wraps[len(wraps)-n:])
+	if y > 0 {
+		wraps[0] = 0
+	}
+	if scroll.Max.Y < s.Height() {
+		s.wrapWidth[scroll.Max.Y] = 0
 	}
 	// Move whole rows. The displaced row buffers end up at the bottom where
 	// they can be filled with the current erase background and reused.

@@ -302,9 +302,11 @@ func (a *App) drawPane(pane *workspace.Pane, active bool) {
 		}
 	}
 	if hit := a.hoverLink; hit.pane == pane && hit.link.URL != "" {
-		row := hit.link.Row - start
-		if row >= 0 && row < rows {
-			p.rect(workspace.Rect{X: x0 + float32(hit.link.Start)*p.cellW, Y: y0 + float32(row+1)*p.lineH - 2, W: float32(hit.link.End-hit.link.Start+1) * p.cellW, H: 1}, accent)
+		for row := max(start, hit.link.Row); row <= min(start+rows-1, hit.link.EndRow); row++ {
+			left, right := s.WebLinkColumns(hit.link, row)
+			if right >= left {
+				p.rect(workspace.Rect{X: x0 + float32(left)*p.cellW, Y: y0 + float32(row-start+1)*p.lineH - 2, W: float32(right-left+1) * p.cellW, H: 1}, accent)
+			}
 		}
 	}
 	if active && !a.search && pane.Scroll == 0 && a.textInput.composition.Text != "" {

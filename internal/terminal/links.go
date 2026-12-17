@@ -5,12 +5,14 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// WebLink describes the inclusive columns occupied by a browser link.
+// WebLink describes a browser link from (Row, Start) through (EndRow, End), inclusive.
 type WebLink struct {
-	URL             string
-	Row, Start, End int
+	URL                     string
+	Row, Start, EndRow, End int
 }
 
 var webURLPattern = regexp.MustCompile("(?i)https?://[^\\s<>\"'`，。；！？（）【】「」]+")
@@ -37,60 +39,126 @@ func (s *Session) WebLinkAt(pos Position) WebLink {
 		col--
 		cell, ok = s.cellValue(col, pos.Row)
 	}
-	if ok && cell.Link.URL != "" {
-		if !IsWebURL(cell.Link.URL) {
+	explicit := cell.Link.URL != ""
+	if !ok || explicit && !IsWebURL(cell.Link.URL) || !explicit && cell.Content == " " {
+		return WebLink{}
+	}
+
+	// Bound hover work even if a process prints an unbroken stream of text.
+	const maxLinkCells = 64 << 10
+	read := func(x, row int) (uv.Cell, bool) {
+		c, exists := s.cellValue(x, row)
+		return c, exists && (c.Width == 0 || c.Link == cell.Link && (explicit || c.Content != " "))
+	}
+	// Walk back to the start of this word (or OSC 8 label). A filled
+	// right margin by itself is not evidence of an automatic wrap.
+	first := Position{pos.Row, col}
+	for prev, n := first, 0; ; n++ {
+		if prev.Col == 0 {
+			w := s.wrapWidth(prev.Row)
+			if prev.Row == 0 || w == 0 {
+				break
+			}
+			prev.Row--
+			prev.Col = w
+		}
+		prev.Col--
+		c, same := read(prev.Col, prev.Row)
+		if !same {
+			break
+		}
+		if n >= maxLinkCells {
 			return WebLink{}
 		}
-		link := WebLink{URL: cell.Link.URL, Row: pos.Row, Start: col, End: col + max(1, cell.Width) - 1}
-		for x := col - 1; x >= 0; x-- {
-			c, exists := s.cellValue(x, pos.Row)
-			if !exists || c.Width > 0 && c.Link != cell.Link {
-				break
-			}
-			if c.Width > 0 {
-				link.Start = x
-			}
+		if c.Width > 0 {
+			first = prev
 		}
-		for x := link.End + 1; x < width; x++ {
-			c, exists := s.cellValue(x, pos.Row)
-			if !exists || c.Width > 0 && c.Link != cell.Link {
-				break
-			}
-			link.End = x
-		}
-		return link
 	}
+
 	var line strings.Builder
-	// Each byte maps to its owning terminal column, including Unicode cells.
-	columns := make([]int, 0, width)
-	for x := 0; x < width; x++ {
-		c, exists := s.cellValue(x, pos.Row)
-		content := " "
-		if exists {
+	// Each byte maps to its owning cell, including Unicode cells.
+	var cells []Position
+	hitByte := -1
+	last := first
+	count := 0
+scan:
+	for row, x := first.Row, first.Col; ; row, x = row+1, 0 {
+		wrap := s.wrapWidth(row + 1)
+		end := wrap
+		if end == 0 {
+			end = width
+		}
+		for ; x < end; x++ {
+			c, same := read(x, row)
+			if !same {
+				break scan
+			}
+			count++
+			if count > maxLinkCells {
+				return WebLink{}
+			}
 			if c.Width == 0 {
 				continue
 			}
-			content = c.Content
+			last = Position{row, x + c.Width - 1}
+			if !explicit {
+				if row == pos.Row && x == col {
+					hitByte = line.Len()
+				}
+				line.WriteString(c.Content)
+				for range len(c.Content) {
+					cells = append(cells, Position{row, x})
+				}
+			}
 		}
-		line.WriteString(content)
-		for range len(content) {
-			columns = append(columns, x)
+		if wrap == 0 {
+			break
 		}
+	}
+	if explicit {
+		return WebLink{URL: cell.Link.URL, Row: first.Row, Start: first.Col, EndRow: last.Row, End: last.Col}
 	}
 	text := line.String()
 	for _, span := range webURLPattern.FindAllStringIndex(text, -1) {
 		value := trimWebURL(text[span[0]:span[1]])
-		if !IsWebURL(value) {
+		if hitByte < span[0] || hitByte >= span[0]+len(value) || !IsWebURL(value) {
 			continue
 		}
-		start, end := columns[span[0]], columns[span[0]+len(value)-1]
-		last, _ := s.cellValue(end, pos.Row)
-		end += max(1, last.Width) - 1
-		if pos.Col >= start && pos.Col <= end {
-			return WebLink{URL: value, Row: pos.Row, Start: start, End: end}
-		}
+		start, end := cells[span[0]], cells[span[0]+len(value)-1]
+		c, _ := s.cellValue(end.Col, end.Row)
+		end.Col += max(1, c.Width) - 1
+		return WebLink{URL: value, Row: start.Row, Start: start.Col, EndRow: end.Row, End: end.Col}
 	}
 	return WebLink{}
+}
+
+func (s *Session) wrapWidth(row int) int {
+	if row <= 0 {
+		return 0
+	}
+	history := s.HistoryLen()
+	if row >= history {
+		return s.Term.WrapWidth(row - history)
+	}
+	if h := s.history; h != nil {
+		if row < h.size {
+			return int(h.line(row).wrapWidth)
+		}
+		row -= h.size
+	}
+	return s.Term.Scrollback().WrapWidth(row)
+}
+
+// WebLinkColumns returns the inclusive underline bounds for a row of link.
+func (s *Session) WebLinkColumns(link WebLink, row int) (int, int) {
+	left, right := 0, link.End
+	if row == link.Row {
+		left = link.Start
+	}
+	if row < link.EndRow {
+		right = s.wrapWidth(row+1) - 1
+	}
+	return left, min(right, s.Term.Width()-1)
 }
 
 func trimWebURL(value string) string {

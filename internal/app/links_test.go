@@ -144,3 +144,28 @@ func TestBrowserFailureIsReportedOnUIThread(t *testing.T) {
 		t.Fatalf("notice=%q", a.notice)
 	}
 }
+
+func TestBrowserClickWrappedURL(t *testing.T) {
+	const target = "https://example.test/authorize?response_type=code&client_id=example&code_challenge_method=SHA-256&scope=openid"
+	a := browserTestApp(t)
+	fmt.Fprint(a.pane().Session.Term, "\r\n"+target)
+	opened := make(chan string, 1)
+	a.browserOpen = func(value string) error { opened <- value; return nil }
+	for _, y := range []float32{tabsH + 30, tabsH + 50} {
+		const x = 14
+		a.mouseMove(x, y)
+		if got := a.hoverLink.link.URL; got != target {
+			t.Fatalf("hover at y=%v got %q", y, got)
+		}
+		a.mouseDown(x, y, input.MouseLeft)
+		a.mouseUp(x, y, input.MouseLeft)
+		select {
+		case got := <-opened:
+			if got != target {
+				t.Fatalf("opened %q", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("click did not open browser")
+		}
+	}
+}

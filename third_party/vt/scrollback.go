@@ -11,8 +11,9 @@ const DefaultScrollbackSize = 10000
 
 // Scrollback represents a scrollback buffer that stores lines scrolled off the screen.
 type Scrollback struct {
-	sink     func(uv.Line)
+	sink     func(uv.Line, int)
 	lines    []uv.Line
+	wraps    []int
 	maxLines int
 }
 
@@ -30,6 +31,10 @@ func NewScrollback(maxLines int) *Scrollback {
 // Push adds a line to the scrollback buffer.
 // If the buffer is full, the oldest line is removed.
 func (s *Scrollback) Push(line uv.Line) {
+	s.push(line, 0)
+}
+
+func (s *Scrollback) push(line uv.Line, wrapWidth int) {
 	if s == nil || s.maxLines <= 0 {
 		return
 	}
@@ -47,7 +52,7 @@ func (s *Scrollback) Push(line uv.Line) {
 
 	// Clone the line content up to and including the last non-empty cell
 	if s.sink != nil {
-		s.sink(line[:lastNonEmpty+1])
+		s.sink(line[:lastNonEmpty+1], wrapWidth)
 		return
 	}
 	cloned := slices.Clone(line[:lastNonEmpty+1])
@@ -55,16 +60,36 @@ func (s *Scrollback) Push(line uv.Line) {
 	if len(s.lines) >= s.maxLines {
 		// Remove oldest line and append new one
 		s.lines = slices.Delete(s.lines, 0, 1)
+		s.wraps = slices.Delete(s.wraps, 0, 1)
 	}
 	s.lines = append(s.lines, cloned)
+	s.wraps = append(s.wraps, wrapWidth)
 }
 
 // SetSink delivers borrowed rows synchronously instead of cloning and retaining
 // them. The sink must copy any data it needs before returning.
 func (s *Scrollback) SetSink(sink func(uv.Line)) {
+	if sink == nil {
+		s.SetSinkWithWrap(nil)
+		return
+	}
+	s.SetSinkWithWrap(func(line uv.Line, _ int) { sink(line) })
+}
+
+// SetSinkWithWrap also passes the preceding row's width for automatic wraps.
+func (s *Scrollback) SetSinkWithWrap(sink func(uv.Line, int)) {
 	clear(s.lines)
 	s.lines = nil
+	s.wraps = nil
 	s.sink = sink
+}
+
+// WrapWidth is the scrollback equivalent of Emulator.WrapWidth.
+func (s *Scrollback) WrapWidth(index int) int {
+	if s == nil || index < 0 || index >= len(s.wraps) {
+		return 0
+	}
+	return s.wraps[index]
 }
 
 // PushN adds n lines from the buffer starting at line y to the scrollback.
@@ -107,6 +132,7 @@ func (s *Scrollback) SetMaxLines(maxLines int) {
 	if len(s.lines) > maxLines {
 		// Remove oldest lines
 		s.lines = s.lines[len(s.lines)-maxLines:]
+		s.wraps = s.wraps[len(s.wraps)-maxLines:]
 	}
 }
 
@@ -135,6 +161,7 @@ func (s *Scrollback) Clear() {
 		return
 	}
 	s.lines = s.lines[:0]
+	s.wraps = s.wraps[:0]
 }
 
 // CellAt returns the cell at the given position in the scrollback buffer.

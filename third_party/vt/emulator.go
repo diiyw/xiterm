@@ -523,6 +523,15 @@ func (e *Emulator) logf(format string, v ...any) {
 	}
 }
 
+// WrapWidth returns the preceding row's width if screen row y continued
+// automatically from it, or zero after an explicit line break.
+func (e *Emulator) WrapWidth(y int) int {
+	if y < 0 || y >= len(e.scr.wrapWidth) {
+		return 0
+	}
+	return e.scr.wrapWidth[y]
+}
+
 // Scrollback returns the scrollback buffer for the main screen.
 // Returns nil if the terminal is in alternate screen mode, as the alternate
 // screen typically doesn't use scrollback.

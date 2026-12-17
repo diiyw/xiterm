@@ -69,6 +69,13 @@ func (se *SafeEmulator) CellAt(x, y int) *uv.Cell {
 	return se.Emulator.CellAt(x, y)
 }
 
+// WrapWidth reads the automatic wrap boundary under the screen lock.
+func (se *SafeEmulator) WrapWidth(y int) int {
+	se.mu.RLock()
+	defer se.mu.RUnlock()
+	return se.Emulator.WrapWidth(y)
+}
+
 // SendKey sends a key event to the emulator in a concurrency-safe manner.
 func (se *SafeEmulator) SendKey(key uv.KeyEvent) {
 	se.mu.Lock()

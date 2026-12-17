@@ -27,6 +27,7 @@ type historyLine struct {
 	cells         []historyCell
 	styles        []historyStyle
 	sequence      uint64
+	wrapWidth     uint32
 	hasHiddenText bool // a zero-width cell contributes bytes to text
 }
 
@@ -234,11 +235,16 @@ func (h *scrollback) grow() {
 }
 
 func (h *scrollback) push(line uv.Line) {
+	h.pushWithWrap(line, 0)
+}
+
+func (h *scrollback) pushWithWrap(line uv.Line, wrapWidth int) {
 	h.grow()
 	if len(h.lines) == 0 {
 		return
 	}
 	packed := packHistoryLine(line)
+	packed.wrapWidth = uint32(wrapWidth)
 	n := packed.bytes()
 	for h.size > 0 && (h.size == len(h.lines) || h.bytes+n > historyByteLimit) {
 		h.drop()
@@ -328,7 +334,7 @@ func (s *Session) SetViewport(start, rows int) {
 func (s *Session) initScrollback(maxLines int) {
 	s.history = &scrollback{maxLines: max(0, maxLines), revision: &s.Revision}
 	s.Term.SetScrollbackSize(1)
-	s.Term.Scrollback().SetSink(s.history.push)
+	s.Term.Scrollback().SetSinkWithWrap(s.history.pushWithWrap)
 	s.Term.RegisterCsiHandler('J', func(params ansi.Params) bool {
 		if n, _, _ := params.Param(0, 0); n == 3 && !s.Term.IsAltScreen() {
 			s.history.clear()
