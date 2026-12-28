@@ -1,18 +1,35 @@
 #import <Cocoa/Cocoa.h>
+#include <math.h>
 #include <stdint.h>
 
-void xiterm_configure_title_bar(uintptr_t handle) {
+void xiterm_layout_title_bar(uintptr_t handle) {
     @autoreleasepool {
         NSWindow *window = (NSWindow *)handle;
-        NSSize contentSize = window.contentView.bounds.size;
-        // Keep AppKit in charge of the window button layout while XiTerm draws
-        // the tab bar underneath the transparent title bar.
-        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
-        window.titleVisibility = NSWindowTitleHidden;
-        window.titlebarAppearsTransparent = YES;
-        window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
-        [window setContentSize:contentSize];
-        [window center];
+        if (window.titlebarSeparatorStyle != NSTitlebarSeparatorStyleNone) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
+        // Finish Onix's button layout before AppKit displays the new title.
+        [window layoutIfNeeded];
+    }
+}
+
+static void xitermCheckWindowButtons(NSWindow *window, CGFloat tabHeight) {
+    if (window.styleMask & NSWindowStyleMaskFullScreen) return;
+    // Onix's content view has its origin at the top. The title bar's views
+    // can have different origins, so measure all three buttons in content coordinates.
+    NSView *content = window.contentView;
+    CGFloat centerY = NSMinY(content.bounds) + tabHeight / 2;
+    const NSWindowButton types[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        NSButton *button = [window standardWindowButton:types[i]];
+        if (button.window != window || button.hidden) continue;
+        NSRect frame = [content convertRect:button.bounds fromView:button];
+        if (fabs(NSMidY(frame) - centerY) > 0.5) {
+            // AppKit can restore the system positions after the initial layout.
+            // Let Onix realign the whole group, including its hit-test area.
+            [window layoutIfNeeded];
+            return;
+        }
     }
 }
 
@@ -74,12 +91,16 @@ static int xitermCanonicalKey(NSEvent *event) {
     return 0;
 }
 
-void xiterm_install_key_modifiers(uintptr_t handle) {
+void xiterm_install_window_hooks(uintptr_t handle, double tabHeight) {
     NSWindow *window = (NSWindow *)handle;
     xitermWindowMoved = NO;
     xitermModifierSnapshots = [[NSMutableArray alloc] init];
     xitermInputObservers = [[NSMutableArray alloc] init];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    id titleBarObserver = [center addObserverForName:NSWindowDidUpdateNotification object:window queue:nil usingBlock:^(NSNotification *notification) {
+        xitermCheckWindowButtons(window, tabHeight);
+    }];
+    [xitermInputObservers addObject:titleBarObserver];
     for (NSNotificationName name in @[NSWindowDidMoveNotification,
                                       NSWindowDidResizeNotification,
                                       NSWindowDidChangeScreenNotification,
@@ -127,7 +148,7 @@ int xiterm_take_window_moved(void) {
     return moved;
 }
 
-void xiterm_remove_key_modifiers(void) {
+void xiterm_remove_window_hooks(void) {
     if (xitermKeyMonitor != nil) [NSEvent removeMonitor:xitermKeyMonitor];
     xitermKeyMonitor = nil;
     [xitermModifierSnapshots release];

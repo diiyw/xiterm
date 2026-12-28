@@ -8,7 +8,16 @@ import (
 	"github.com/diiyw/xiterm/internal/terminal"
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/input"
+	"github.com/onix-engine/onix/window"
 )
+
+func TestMacWindowControlsUseTabStripHeight(t *testing.T) {
+	opts := windowOptions("darwin")
+	strip := (&App{width: 1000}).tabRect(0)
+	if opts.Decorations != window.DecorationNone || opts.TitleBarHeight != float64(strip.H) {
+		t.Fatalf("native controls need a custom title bar matching the %.0f-point tab strip, got %+v", strip.H, opts)
+	}
+}
 
 func tabDragApp(t *testing.T, count int, width float32) *App {
 	t.Helper()

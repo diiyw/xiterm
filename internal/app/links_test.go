@@ -10,6 +10,7 @@ import (
 	"github.com/diiyw/xiterm/internal/terminal"
 	"github.com/diiyw/xiterm/internal/workspace"
 	"github.com/onix-engine/onix/input"
+	"github.com/onix-engine/onix/window"
 )
 
 func browserTestApp(t *testing.T) *App {
@@ -137,8 +138,7 @@ func TestBrowserFailureIsReportedOnUIThread(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("browser failure was lost")
 	}
-	// Keep poll's title update from requiring a native window.
-	a.lastTitle, a.lastSessionTitle = "XiTerm", a.pane().Session.Title
+	a.win = &window.Context{}
 	a.poll()
 	if a.notice != "Could not open browser: browser unavailable" {
 		t.Fatalf("notice=%q", a.notice)

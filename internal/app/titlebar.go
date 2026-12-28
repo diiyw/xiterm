@@ -2,6 +2,7 @@ package app
 
 import (
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/diiyw/xiterm/internal/workspace"
@@ -19,7 +20,35 @@ const (
 const (
 	titleDoubleClickInterval = 500 * time.Millisecond
 	titleClickDistance       = 5
+	macWindowTitleDelay      = 300 * time.Millisecond
 )
+
+func (a *App) updateWindowTitle(p *workspace.Pane, now time.Time) {
+	// Tabs render the live session title. Updating NSWindow.title for every
+	// spinner frame can make AppKit reposition the traffic lights.
+	samePane := p == a.titlePane
+	if samePane && p.Session.Title == a.lastSessionTitle {
+		if a.windowTitleAt.IsZero() || now.Before(a.windowTitleAt) {
+			return
+		}
+	} else {
+		a.titlePane, a.lastSessionTitle = p, p.Session.Title
+		// A focus change immediately supersedes any pending title.
+		if samePane && a.windowTitleDelay > 0 {
+			a.windowTitleAt = now.Add(a.windowTitleDelay)
+			return
+		}
+	}
+
+	a.windowTitleAt = time.Time{}
+	// Terminal output can supply arbitrary bytes, but native titles require valid text.
+	sessionTitle := strings.ToValidUTF8(shorten(p.Session.Title, 80), "\uFFFD")
+	title := "XiTerm — " + strings.ReplaceAll(sessionTitle, "\x00", "\uFFFD")
+	if title != a.lastTitle {
+		a.setNativeWindowTitle(title)
+		a.lastTitle = title
+	}
+}
 
 type titleBarClick struct {
 	at   time.Time
@@ -60,13 +89,14 @@ var windowButtons = [...]struct {
 	{"close", actionCloseWindow},
 }
 
-func windowOptions() window.Options {
+func windowOptions(goos string) window.Options {
 	options := window.DefaultOptions()
-	// AppKit lays out the window buttons in XiTerm's transparent macOS title bar.
-	if runtime.GOOS != "darwin" {
-		options.Decorations = window.DecorationNone
-	}
-	if runtime.GOOS == "linux" {
+	options.Decorations = window.DecorationNone
+	switch goos {
+	case "darwin":
+		// Onix centers the native buttons in the full-height tab strip.
+		options.TitleBarHeight = float64(tabsH)
+	case "linux":
 		options.Border = false
 	}
 	return options

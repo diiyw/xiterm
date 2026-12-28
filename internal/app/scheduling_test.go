@@ -37,6 +37,46 @@ func TestPollSanitizesWindowTitle(t *testing.T) {
 	}
 }
 
+func TestAnimatedTabDefersOnlyNativeWindowTitle(t *testing.T) {
+	a := tabDragApp(t, 2, 1000)
+	a.win = &window.Context{}
+	a.windowTitleDelay = macWindowTitleDelay
+	a.menu = true // No cursor blink to wake the idle loop.
+	p := a.pane()
+	p.Session.Title = "shell"
+	now := time.Now()
+	a.updateWindowTitle(p, now)
+	for _, title := range []string{"⠋ build", "⠙ build", "⠹ build", "⠸ build", "done"} {
+		now = now.Add(100 * time.Millisecond)
+		p.Session.Title = title
+		a.updateWindowTitle(p, now)
+		if a.lastTitle != "XiTerm — shell" || p.Session.Title != title {
+			t.Fatalf("native title = %q, tab = %q during %q", a.lastTitle, p.Session.Title, title)
+		}
+	}
+	due := now.Add(macWindowTitleDelay)
+	if deadline, idle := a.idleDeadline(); !idle || !deadline.Equal(due) {
+		t.Fatalf("idle deadline = %v, idle = %v, want %v", deadline, idle, due)
+	}
+	a.updateWindowTitle(p, due.Add(-time.Millisecond))
+	if a.lastTitle != "XiTerm — shell" {
+		t.Fatal("published title before it settled")
+	}
+	a.updateWindowTitle(p, due)
+	if a.lastTitle != "XiTerm — done" || !a.windowTitleAt.IsZero() {
+		t.Fatal("stable title did not replace the pending animation")
+	}
+
+	p.Session.Title = "pending"
+	a.updateWindowTitle(p, due.Add(time.Second))
+	a.switchTab(1)
+	a.pane().Session.Title = "other"
+	a.poll()
+	if a.lastTitle != "XiTerm — other" || !a.windowTitleAt.IsZero() {
+		t.Fatal("tab switch did not immediately supersede the pending title")
+	}
+}
+
 func TestPollRemovesSimultaneouslyExitedPanesAcrossTabs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires /bin/sh")

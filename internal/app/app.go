@@ -55,8 +55,11 @@ type App struct {
 	mousePane         *workspace.Pane
 	dragSplit         *workspace.Node
 	tabDrag           tabDragState
+	titlePane         *workspace.Pane
 	lastTitle         string
 	lastSessionTitle  string
+	windowTitleDelay  time.Duration
+	windowTitleAt     time.Time
 	mouseX, mouseY    float32
 	win               *window.Context
 	cfg               config.Config
@@ -116,7 +119,7 @@ func Run(opts Options) error {
 	filedialog.Register()
 	a := &App{cfg: opts.Config, configPath: opts.ConfigPath, keys: map[input.KeyCode]bool{}, dirty: true, matchIndex: -1}
 	a.setTheme(a.cfg.Theme)
-	a.win = window.NewContext(a.cfg.Width, a.cfg.Height, "XiTerm", windowOptions())
+	a.win = window.NewContext(a.cfg.Width, a.cfg.Height, "XiTerm", windowOptions(runtime.GOOS))
 	defer a.win.Destroy()
 	a.configureNativeTitleBar()
 	a.trimRenderBuffers = a.win.Device.TrimIdleBuffers
@@ -264,7 +267,7 @@ func (a *App) idleDeadline() (time.Time, bool) {
 			deadline = a.blinkAt
 		}
 	}
-	for _, next := range []time.Time{a.noticeUntil, a.smokeDeadline, a.bufferTrimAt, a.pointerRefreshAt} {
+	for _, next := range []time.Time{a.noticeUntil, a.smokeDeadline, a.bufferTrimAt, a.pointerRefreshAt, a.windowTitleAt} {
 		if !next.IsZero() && (deadline.IsZero() || next.Before(deadline)) {
 			deadline = next
 		}
@@ -522,16 +525,7 @@ func (a *App) poll() {
 		if a.search && (a.searchSession != p.Session || a.searchRevision != p.Session.Revision) {
 			a.updateSearch(false)
 		}
-		if p.Session.Title != a.lastSessionTitle || a.lastTitle == "" {
-			// Terminal output can supply arbitrary bytes, but native titles require valid text.
-			sessionTitle := strings.ToValidUTF8(shorten(p.Session.Title, 80), "\uFFFD")
-			title := "XiTerm — " + strings.ReplaceAll(sessionTitle, "\x00", "\uFFFD")
-			if title != a.lastTitle {
-				a.win.SetTitle(title)
-				a.lastTitle = title
-			}
-			a.lastSessionTitle = p.Session.Title
-		}
+		a.updateWindowTitle(p, time.Now())
 	}
 }
 func (a *App) layout() {
